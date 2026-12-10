@@ -1,0 +1,4 @@
+PySide6-Essentials>=6.8
+# для сборки и тестов
+pyinstaller>=6.10
+pytest>=8

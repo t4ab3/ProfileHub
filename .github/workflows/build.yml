@@ -1,0 +1,50 @@
+# Сборка ProfileHub.app и DMG для Apple Silicon и Intel.
+# Запуск: вручную (Actions → «Сборка» → Run workflow) или тегом vX.Y.Z — тогда DMG попадут в релиз.
+name: Сборка
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15          # Apple Silicon
+            dmg: ProfileHub-AppleSilicon.dmg
+          - runner: macos-15-intel    # Intel
+            dmg: ProfileHub-Intel.dmg
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: ./build.sh
+        env:
+          PY: python
+          DMG_NAME: ${{ matrix.dmg }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.dmg }}
+          path: dist/${{ matrix.dmg }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" out/*.dmg --repo "$GITHUB_REPOSITORY" --title "ProfileHub $GITHUB_REF_NAME" --notes "Скачайте DMG под свой Mac: AppleSilicon — M1–M5, Intel — Mac на Intel. Первый запуск: правый клик → «Открыть»."
+        env:
+          GH_TOKEN: ${{ github.token }}

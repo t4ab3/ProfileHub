@@ -1,0 +1,144 @@
+"""Окно создания/редактирования профиля и диалог удаления."""
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFormLayout, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from ..models import Group, Profile
+from .theme import PROFILE_COLORS, PROFILE_ICONS
+
+
+class ProfileDialog(QDialog):
+    def __init__(self, parent, groups: list[Group], profile: Profile | None = None, group_id=None):
+        super().__init__(parent)
+        edit = profile is not None
+        self.setWindowTitle("Изменить профиль" if edit else "Новый профиль")
+        self.setMinimumWidth(460)
+        p = profile or Profile(id="", name="", dir_name="", group_id=group_id)
+
+        title = QLabel(self.windowTitle())
+        title.setObjectName("Title")
+        self.name = QLineEdit(p.name)
+        self.name.setPlaceholderText("Например: ElevenLabs 1")
+        self.desc = QLineEdit(p.description)
+        self.desc.setPlaceholderText("Необязательно")
+        self.email = QLineEdit(p.email)
+        self.email.setPlaceholderText("Необязательно, только для отображения")
+        self.site = QLineEdit(p.site)
+        self.site.setPlaceholderText("elevenlabs.io — откроется при запуске")
+        self.group = QComboBox()
+        self.group.addItem("Без группы", None)
+        for g in groups:
+            self.group.addItem(g.name, g.id)
+        self.group.setCurrentIndex(max(0, self.group.findData(p.group_id)))
+
+        # цвет
+        self.colors = QButtonGroup(self)
+        crow = QHBoxLayout()
+        crow.setSpacing(6)
+        for c in PROFILE_COLORS:
+            b = QToolButton()
+            b.setObjectName("Swatch")
+            b.setCheckable(True)
+            b.setFixedSize(26, 26)
+            b.setStyleSheet(f"#Swatch {{ background: {c}; }}")
+            b.setProperty("color", c)
+            b.setChecked(c.lower() == p.color.lower())
+            self.colors.addButton(b)
+            crow.addWidget(b)
+        crow.addStretch()
+        if not self.colors.checkedButton():
+            self.colors.buttons()[0].setChecked(True)
+
+        # иконка
+        self.icons = QButtonGroup(self)
+        igrid = QGridLayout()
+        igrid.setSpacing(4)
+        for i, ic in enumerate(PROFILE_ICONS):
+            b = QToolButton()
+            b.setObjectName("IconBtn")
+            b.setText(ic)
+            b.setCheckable(True)
+            b.setFixedSize(36, 36)
+            b.setChecked(ic == p.icon)
+            self.icons.addButton(b)
+            igrid.addWidget(b, i // 10, i % 10)
+        if not self.icons.checkedButton():
+            self.icons.buttons()[0].setChecked(True)
+        iw = QWidget()
+        iw.setLayout(igrid)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight)
+        form.setVerticalSpacing(10)
+        form.addRow("Название *", self.name)
+        form.addRow("Описание", self.desc)
+        form.addRow("Email", self.email)
+        form.addRow("Сайт", self.site)
+        form.addRow("Группа", self.group)
+        form.addRow("Цвет", crow)
+        form.addRow("Иконка", iw)
+
+        self.error = QLabel()
+        self.error.setStyleSheet("color: #FF6B6B;")
+        ok = QPushButton("Сохранить" if edit else "Создать профиль")
+        ok.setObjectName("Primary")
+        ok.setDefault(True)
+        ok.clicked.connect(self._accept)
+        cancel = QPushButton("Отмена")
+        cancel.clicked.connect(self.reject)
+        btns = QHBoxLayout()
+        btns.addWidget(self.error, 1)
+        btns.addWidget(cancel)
+        btns.addWidget(ok)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(14)
+        lay.addWidget(title)
+        lay.addLayout(form)
+        lay.addLayout(btns)
+
+    def _accept(self):
+        if not self.name.text().strip():
+            self.error.setText("Введите название профиля")
+            self.name.setFocus()
+            return
+        self.accept()
+
+    def values(self) -> dict:
+        return dict(
+            name=self.name.text().strip(),
+            description=self.desc.text().strip(),
+            email=self.email.text().strip(),
+            site=self.site.text().strip(),
+            group_id=self.group.currentData(),
+            color=self.colors.checkedButton().property("color"),
+            icon=self.icons.checkedButton().text(),
+        )
+
+
+def ask_delete(parent, p: Profile, confirm_data: bool) -> str | None:
+    """'keep' — убрать из списка, 'data' — удалить вместе с данными, None — отмена."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Warning)
+    box.setWindowTitle("Удаление профиля")
+    box.setText(f"Удалить профиль «{p.name}»?")
+    box.setInformativeText("Можно убрать профиль только из ProfileHub — данные Chrome "
+                           "(вход в аккаунты, cookies, история) останутся на диске.\n\n"
+                           "Или удалить его полностью вместе со всеми локальными данными.")
+    keep = box.addButton("Убрать из списка", QMessageBox.AcceptRole)
+    data = box.addButton("Удалить с данными", QMessageBox.DestructiveRole)
+    box.addButton("Отмена", QMessageBox.RejectRole)
+    box.setDefaultButton(keep)
+    box.exec()
+    if box.clickedButton() is keep:
+        return "keep"
+    if box.clickedButton() is data:
+        if confirm_data and QMessageBox.warning(
+                parent, "Удалить безвозвратно?",
+                f"Все данные профиля «{p.name}» будут удалены с диска. Это нельзя отменить.",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            return None
+        return "data"
+    return None
