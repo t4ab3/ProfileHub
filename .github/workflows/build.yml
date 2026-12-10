@@ -45,6 +45,7 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" out/*.dmg --repo "$GITHUB_REPOSITORY" --title "ProfileHub $GITHUB_REF_NAME" --notes "Скачайте DMG под свой Mac: AppleSilicon — M1–M5, Intel — Mac на Intel. Первый запуск: правый клик → «Открыть»."
+      - run: |
+          gh release create "$GITHUB_REF_NAME" out/*.dmg --repo "$GITHUB_REPOSITORY" --title "ProfileHub $GITHUB_REF_NAME" --notes "Скачайте DMG под свой Mac: AppleSilicon — M1–M5, Intel — Mac на Intel. Первый запуск: правый клик → «Открыть»."
         env:
           GH_TOKEN: ${{ github.token }}
