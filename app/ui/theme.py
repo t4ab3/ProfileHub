@@ -71,6 +71,7 @@ QCheckBox { spacing: 8px; }
 #Card:hover { border-color: $line_hover; }
 #CardName { font-size: 14px; font-weight: 500; }
 #Email { color: $secondary; }
+#Description { color: $secondary; }
 #Chip { background: $raised; border-radius: 4px; padding: 2px 6px; color: $secondary; font-size: 12px; }
 #Status { color: $muted; font-size: 12px; }
 #LampOff { background: transparent; border: 1px solid $muted; border-radius: 4px; }

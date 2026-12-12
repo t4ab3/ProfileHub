@@ -70,6 +70,36 @@ class Tag(QLabel):
         self.setPixmap(pixmap(profile_icon_name(p.icon), p.color, side, 1.75))
 
 
+class ElidedLabel(QLabel):
+    """До lines строк; что не влезло — обрезается многоточием, целиком видно в подсказке."""
+    def __init__(self, text: str, lines: int = 1):
+        super().__init__(text)
+        self.full, self.lines = text, lines
+        self.setToolTip(text)
+        self.setWordWrap(lines > 1)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+    def needed_lines(self, width: int) -> int:
+        fm = self.fontMetrics()
+        r = fm.boundingRect(0, 0, width, 10 ** 4, Qt.TextWordWrap, self.full)
+        return max(1, min(self.lines, round(r.height() / fm.lineSpacing())))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        fm, w = self.fontMetrics(), self.width()
+        if self.lines == 1:
+            self.setText(fm.elidedText(self.full, Qt.ElideRight, w))
+            return
+        text = self.full
+        while text and self.needed_lines_for(text, w) > self.lines:
+            text = text[:-1]
+        self.setText(text if text == self.full else text.rstrip()[:-1] + "…")
+
+    def needed_lines_for(self, text: str, width: int) -> int:
+        fm = self.fontMetrics()
+        return round(fm.boundingRect(0, 0, width, 10 ** 4, Qt.TextWordWrap, text).height() / fm.lineSpacing())
+
+
 class Lamp(QFrame):
     """Лампа состояния: горит, пока профиль открыт в Chrome."""
     def __init__(self):
@@ -85,13 +115,13 @@ class ProfileCard(QFrame):
     launch = Signal(object)      # Profile
     stop = Signal(object)
     menu_requested = Signal(object, QPoint)
+    edit = Signal(object)        # клик по карточке мимо кнопок
 
     def __init__(self, p: Profile, running: bool, mode: str = "grid", services: list[Service] = ()):
         super().__init__()
         self.profile = p
         self.setObjectName("Card")
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(p.description or "")
         self.lamp = Lamp()
         self.status = QLabel()
         self.status.setObjectName("Status")
@@ -122,6 +152,14 @@ class ProfileCard(QFrame):
         title.addStretch()
         email = QLabel(p.email or "без почты")
         email.setObjectName("Email" if p.email else "Status")
+        desc = ElidedLabel(" ".join(p.description.split()), 2 if mode == "grid" else 1) \
+            if p.description.strip() else None
+        desc_h = 0
+        if desc:
+            desc.setObjectName("Description")
+            if mode == "grid":   # ширина текста в плитке: 280 − поля 20 и 16
+                desc_h = desc.needed_lines(244) * desc.fontMetrics().lineSpacing()
+                desc.setFixedHeight(desc_h)
         chips = QHBoxLayout()
         chips.setSpacing(4)
         for s in sites(p)[:3]:
@@ -156,7 +194,7 @@ class ProfileCard(QFrame):
         if mode == "grid":
             # Высота по содержимому, чтобы не было пустой полосы: 20 + бирка 40 + 16 + статус 16
             # + сервисы + 16 + кнопка 32 + 16; сайты +28.
-            h = 156 + (28 if sites(p) else 0)
+            h = 156 + (28 if sites(p) else 0) + (12 + desc_h if desc else 0)
             h += sum(16 + (12 if bar else 0) + 12 for _, _, bar in svc_rows)
             self.setFixedSize(280, h)
             top = QHBoxLayout()
@@ -176,6 +214,9 @@ class ProfileCard(QFrame):
             lay.setContentsMargins(20, 20, 16, 16)
             lay.setSpacing(0)
             lay.addLayout(top)
+            if desc:
+                lay.addSpacing(12)
+                lay.addWidget(desc)
             if sites(p):
                 lay.addSpacing(12)
                 lay.addLayout(chips)
@@ -209,6 +250,8 @@ class ProfileCard(QFrame):
             col.addLayout(title)
             col.addWidget(email)
             lay.addLayout(col, 3)
+            if desc:
+                lay.addWidget(desc, 3)
             lay.addLayout(chips, 3)
             if svc_rows:
                 col2 = QVBoxLayout()
@@ -237,9 +280,10 @@ class ProfileCard(QFrame):
     def _on_button(self):
         (self.stop if self.running else self.launch).emit(self.profile)
 
-    def mouseDoubleClickEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.launch.emit(self.profile)
+    def mouseReleaseEvent(self, e):
+        # кнопки забирают клик себе, сюда доходит только клик по самой карточке
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.edit.emit(self.profile)
 
     def contextMenuEvent(self, e):
         self.menu_requested.emit(self.profile, e.globalPos())

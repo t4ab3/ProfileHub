@@ -372,6 +372,7 @@ class MainWindow(QMainWindow):
         for p in ps:
             card = ProfileCard(p, p.id in self.running, mode, by_profile.get(p.id, []))
             card.launch.connect(self.launch)
+            card.edit.connect(self.edit_profile)
             card.stop.connect(self.stop)
             card.menu_requested.connect(self._profile_menu)
             if mode == "list":
