@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "ProfileHub"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 # Можно переопределить для тестов.
 APP_DIR = Path(os.environ.get("PROFILEHUB_HOME", Path.home() / "Library/Application Support/ProfileHub"))
