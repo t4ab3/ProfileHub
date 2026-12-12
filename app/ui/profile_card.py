@@ -3,10 +3,12 @@ import time
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QProgressBar, QPushButton,
+                               QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from ..models import Profile, Service
+from .icons import icon, pixmap, profile_icon_name
+from .theme import color
 
 
 def sites(p: Profile) -> list[str]:
@@ -38,28 +40,45 @@ def num(n: int) -> str:
 
 
 def service_text(sv: Service) -> tuple[str, str]:
-    """(текст остатка, objectName для цвета)."""
+    """(текст справа от названия сервиса, objectName для цвета)."""
     if sv.left is not None:
-        low = sv.quota and sv.left / sv.quota < 0.1
         text = f"{num(sv.left)} из {num(sv.quota)}"
         if sv.error:
-            text += " (устарело)"
-        return text, "CreditsLow" if low else "CreditsOk"
+            text += " · устарело"
+        return text, "FigureLow" if gauge_level(sv) == "GaugeLow" else "Figure"
     if sv.error:
-        return sv.error, "CreditsLow"
+        return sv.error, "ServiceError"
     if sv.note:
-        return sv.note, "Muted"
-    return ("проверяю…" if sv.kind != "custom" else ""), "Muted"
+        return sv.note, "ServiceNote"
+    return ("проверяю…" if sv.kind != "custom" else ""), "ServiceNote"
 
 
-class Avatar(QLabel):
+def gauge_level(sv: Service) -> str:
+    share = sv.left / sv.quota if sv.quota else 0
+    return "GaugeLow" if share < 0.1 else "GaugeWarn" if share < 0.25 else "Gauge"
+
+
+class Tag(QLabel):
+    """Бирка профиля: его цвет и линейный знак."""
     def __init__(self, p: Profile, size: int):
-        super().__init__(p.icon)
+        super().__init__()
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignCenter)
         r, g, b = (int(p.color[i:i + 2], 16) for i in (1, 3, 5))   # Qt читает #RRGGBBAA как #AARRGGBB
-        self.setStyleSheet(f"background: rgba({r},{g},{b},0.2); border: 1px solid rgba({r},{g},{b},0.55);"
-                           f"border-radius: {size // 4}px; font-size: {int(size * 0.5)}px;")
+        self.setStyleSheet(f"background: rgba({r},{g},{b},0.16); border-radius: {size // 4}px;")
+        side = size // 2
+        self.setPixmap(pixmap(profile_icon_name(p.icon), p.color, side, 1.75))
+
+
+class Lamp(QFrame):
+    """Лампа состояния: горит, пока профиль открыт в Chrome."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(8, 8)
+
+    def set_on(self, on: bool):
+        self.setObjectName("LampOn" if on else "LampOff")
+        self.style().polish(self)
 
 
 class ProfileCard(QFrame):
@@ -73,18 +92,36 @@ class ProfileCard(QFrame):
         self.setObjectName("Card")
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(p.description or "")
+        self.lamp = Lamp()
         self.status = QLabel()
+        self.status.setObjectName("Status")
+        status = QHBoxLayout()
+        status.setSpacing(8)
+        status.addWidget(self.lamp, 0, Qt.AlignVCenter)
+        status.addWidget(self.status, 1)
         self.button = QPushButton()
+        self.button.setFixedHeight(32)
+        self.button.setIconSize(QSize(14, 14))
         self.button.clicked.connect(self._on_button)
         more = QToolButton()
-        more.setText("•••")
+        more.setFixedSize(32, 32)
+        more.setIcon(icon("ellipsis", color("secondary")))
         more.setToolTip("Действия")
         more.clicked.connect(lambda: self.menu_requested.emit(p, more.mapToGlobal(more.rect().bottomLeft())))
 
-        name = QLabel(("★ " if p.favorite else "") + p.name)
+        name = QLabel(p.name)
         name.setObjectName("CardName")
-        email = QLabel(p.email or "—")
-        email.setObjectName("Muted")
+        title = QHBoxLayout()
+        title.setSpacing(4)
+        title.addWidget(name)
+        if p.favorite:
+            star = QLabel()
+            star.setPixmap(pixmap("star", color("accent"), 12))
+            star.setToolTip("В избранном")
+            title.addWidget(star)
+        title.addStretch()
+        email = QLabel(p.email or "без почты")
+        email.setObjectName("Email" if p.email else "Status")
         chips = QHBoxLayout()
         chips.setSpacing(4)
         for s in sites(p)[:3]:
@@ -94,7 +131,7 @@ class ProfileCard(QFrame):
             chips.addWidget(c, 0, Qt.AlignVCenter)
         chips.addStretch()
 
-        svc_rows = []
+        svc_rows = []    # (название, значение, шкала или None)
         for sv in services:
             text, kind = service_text(sv)
             n = QLabel(sv.name)
@@ -107,63 +144,84 @@ class ProfileCard(QFrame):
             if sv.checked_at:
                 tip.append("проверено " + ago(sv.checked_at))
             v.setToolTip("\n".join(tip))
-            svc_rows.append((n, v))
+            bar = None
+            if sv.left is not None and sv.quota:
+                bar = QProgressBar()
+                bar.setObjectName(gauge_level(sv))
+                bar.setTextVisible(False)
+                bar.setRange(0, sv.quota)
+                bar.setValue(max(0, min(sv.left, sv.quota)))
+            svc_rows.append((n, v, bar))
 
         if mode == "grid":
-            self.setFixedSize(272, 176 + 22 * len(svc_rows))
+            # Высота по содержимому, чтобы не было пустой полосы: 20 + бирка 40 + 16 + статус 16
+            # + сервисы + 16 + кнопка 32 + 16; сайты +28.
+            h = 156 + (28 if sites(p) else 0)
+            h += sum(16 + (12 if bar else 0) + 12 for _, _, bar in svc_rows)
+            self.setFixedSize(280, h)
             top = QHBoxLayout()
             top.setSpacing(12)
-            top.addWidget(Avatar(p, 44))
+            top.addWidget(Tag(p, 40))
             col = QVBoxLayout()
-            col.setSpacing(2)
-            col.addWidget(name)
+            col.setSpacing(4)
+            col.addLayout(title)
             col.addWidget(email)
             top.addLayout(col, 1)
             bottom = QHBoxLayout()
+            bottom.setSpacing(8)
             bottom.addWidget(self.button)
             bottom.addStretch()
             bottom.addWidget(more)
             lay = QVBoxLayout(self)
-            lay.setContentsMargins(16, 14, 12, 12)
+            lay.setContentsMargins(20, 20, 16, 16)
+            lay.setSpacing(0)
             lay.addLayout(top)
-            lay.addLayout(chips)
-            lay.addWidget(self.status)
-            for n, v in svc_rows:
+            if sites(p):
+                lay.addSpacing(12)
+                lay.addLayout(chips)
+            lay.addSpacing(16)
+            lay.addLayout(status)
+            for n, v, bar in svc_rows:
+                lay.addSpacing(12)
                 row = QHBoxLayout()
+                row.setSpacing(8)
                 row.addWidget(n)
                 row.addStretch()
                 row.addWidget(v)
-                v.setMaximumWidth(170)
+                v.setMaximumWidth(168)
                 lay.addLayout(row)
+                if bar:
+                    lay.addSpacing(8)
+                    lay.addWidget(bar)
             lay.addStretch()
             lay.addLayout(bottom)
             for w in (name, email):
-                w.setMaximumWidth(180)
+                w.setMaximumWidth(176)
         else:
-            self.setFixedHeight(62)
+            self.setFixedHeight(64)
             self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             lay = QHBoxLayout(self)
-            lay.setContentsMargins(12, 8, 12, 8)
+            lay.setContentsMargins(12, 12, 12, 12)
             lay.setSpacing(12)
-            lay.addWidget(Avatar(p, 38))
+            lay.addWidget(Tag(p, 40))
             col = QVBoxLayout()
-            col.setSpacing(0)
-            col.addWidget(name)
+            col.setSpacing(2)
+            col.addLayout(title)
             col.addWidget(email)
             lay.addLayout(col, 3)
             lay.addLayout(chips, 3)
             if svc_rows:
                 col2 = QVBoxLayout()
-                col2.setSpacing(0)
-                for n, v in svc_rows[:2]:   # в строке списка помещаются два сервиса
+                col2.setSpacing(2)
+                for n, v, _ in svc_rows[:2]:   # в строке списка помещаются два сервиса
                     r = QHBoxLayout()
-                    r.setSpacing(6)
+                    r.setSpacing(8)
                     r.addWidget(n)
                     r.addWidget(v)
                     r.addStretch()
                     col2.addLayout(r)
                 lay.addLayout(col2, 3)
-            lay.addWidget(self.status, 2)
+            lay.addLayout(status, 2)
             lay.addWidget(self.button)
             lay.addWidget(more)
         self.set_running(running)
@@ -171,12 +229,10 @@ class ProfileCard(QFrame):
     def set_running(self, running: bool):
         self.running = running
         when = ago(self.profile.last_launched)
-        self.status.setText(f"● Запущен · {when}" if running else f"○ Остановлен · {when}")
-        self.status.setObjectName("StatusOn" if running else "Status")
-        self.status.style().polish(self.status)
-        self.button.setText("Закрыть" if running else "▶  Запустить")
-        self.button.setObjectName("" if running else "Primary")
-        self.button.style().polish(self.button)
+        self.lamp.set_on(running)
+        self.status.setText(f"Открыт · {when}" if running else when[:1].upper() + when[1:])
+        self.button.setText("Закрыть" if running else "Запустить")
+        self.button.setIcon(icon("square" if running else "play", color("secondary"), 14))
 
     def _on_button(self):
         (self.stop if self.running else self.launch).emit(self.profile)
@@ -192,7 +248,7 @@ class ProfileCard(QFrame):
 class FlowLayout(QLayout):
     """Плитки по строкам с переносом (классический пример из документации Qt)."""
 
-    def __init__(self, parent=None, spacing=14):
+    def __init__(self, parent=None, spacing=16):
         super().__init__(parent)
         self.items = []
         self.setSpacing(spacing)

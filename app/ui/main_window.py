@@ -3,8 +3,9 @@ import subprocess
 import threading
 
 from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout,
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QAction, QColor, QKeySequence
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QStyledItemDelegate, QComboBox, QFrame, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
                                QStackedWidget, QToolButton, QVBoxLayout, QWidget)
@@ -13,11 +14,13 @@ from ..models import Profile
 from ..services.credits import FETCHERS, CreditsError
 from ..services.profiles import ProfileError, ProfileService
 from .dialogs import ProfileDialog, ask_delete
+from .icons import icon
 from .profile_card import FadeIn, FlowLayout, ProfileCard, clear_layout
 from .settings_page import AboutPage, SettingsPage
-from .theme import stylesheet
+from .theme import MONO, color, stylesheet
 
 ROLE = Qt.UserRole
+COUNT = Qt.UserRole + 1
 CREDITS_EVERY_MS = 30 * 60 * 1000
 
 
@@ -34,6 +37,30 @@ class CreditsWorker(QObject):
             except Exception as e:  # чтобы фоновый поток никогда не падал молча
                 self.done.emit(sid, None, f"ошибка: {e}")
         threading.Thread(target=run, daemon=True).start()
+
+
+class NavDelegate(QStyledItemDelegate):
+    """Пункт боковой панели: счётчик тихим моноширинным текстом у правого края."""
+    def paint(self, painter, opt, index):
+        super().paint(painter, opt, index)
+        n = index.data(COUNT)
+        if n:
+            painter.save()
+            f = painter.font()
+            f.setFamily(MONO)
+            f.setPixelSize(12)
+            painter.setFont(f)
+            painter.setPen(QColor(color("muted")))
+            painter.drawText(opt.rect.adjusted(0, 0, -20, 0), Qt.AlignRight | Qt.AlignVCenter, str(n))
+            painter.restore()
+
+
+def side_list() -> QListWidget:
+    lst = QListWidget()
+    lst.setObjectName("SideList")
+    lst.setIconSize(QSize(16, 16))
+    lst.setItemDelegate(NavDelegate(lst))
+    return lst
 
 
 TITLES = {"all": "Все профили", "favorites": "Избранное", "recent": "Недавно открытые"}
@@ -54,26 +81,31 @@ class MainWindow(QMainWindow):
         # --- боковая панель ---
         side = QFrame()
         side.setObjectName("Sidebar")
-        side.setFixedWidth(224)
-        logo = QLabel("◆  ProfileHub")
+        side.setFixedWidth(240)
+        self.logo_mark = QLabel()
+        logo = QLabel("ProfileHub")
         logo.setObjectName("Logo")
-        self.nav = QListWidget()
-        self.nav.setObjectName("SideList")
+        logo_row = QHBoxLayout()
+        logo_row.setContentsMargins(20, 20, 16, 12)
+        logo_row.setSpacing(8)
+        logo_row.addWidget(self.logo_mark)
+        logo_row.addWidget(logo)
+        logo_row.addStretch()
+        self.nav = side_list()
         self.nav.setContextMenuPolicy(Qt.CustomContextMenu)
         self.nav.customContextMenuRequested.connect(self._nav_menu)
         self.nav.currentItemChanged.connect(self._nav_changed)
-        self.bottom_nav = QListWidget()
-        self.bottom_nav.setObjectName("SideList")
-        self.bottom_nav.setFixedHeight(84)
-        for text, key in (("⚙   Настройки", "settings"), ("ⓘ   О программе", "about")):
+        self.bottom_nav = side_list()
+        self.bottom_nav.setFixedHeight(80)
+        for text, key in (("Настройки", "settings"), ("О программе", "about")):
             it = QListWidgetItem(text)
             it.setData(ROLE, (key,))
             self.bottom_nav.addItem(it)
         self.bottom_nav.itemClicked.connect(lambda it: self._select(it.data(ROLE)))
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(0, 0, 0, 10)
+        sl.setContentsMargins(0, 0, 0, 12)
         sl.setSpacing(0)
-        sl.addWidget(logo)
+        sl.addLayout(logo_row)
         sl.addWidget(self.nav, 1)
         sl.addWidget(self.bottom_nav)
 
@@ -81,7 +113,8 @@ class MainWindow(QMainWindow):
         self.title = QLabel()
         self.title.setObjectName("Title")
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Поиск профилей   ⌘F")
+        self.search.setPlaceholderText("Поиск")
+        self.search.setToolTip("⌘F")
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(240)
         self.search.textChanged.connect(self.render)
@@ -92,21 +125,22 @@ class MainWindow(QMainWindow):
         self.sort.currentIndexChanged.connect(lambda: (self.s.set("sort", self.sort.currentData()), self.render()))
         self.view_btns = QButtonGroup(self)
         vb = QHBoxLayout()
-        vb.setSpacing(2)
-        for text, mode, tip in (("▦", "grid", "Плитки"), ("☰", "list", "Список")):
+        vb.setSpacing(4)
+        for mode, tip in (("grid", "Плитки"), ("list", "Список")):
             b = QToolButton()
-            b.setText(text)
+            b.setFixedSize(32, 32)
             b.setToolTip(tip + "   ⌘L")
             b.setCheckable(True)
             b.setChecked(self.s["view_mode"] == mode)
             b.clicked.connect(lambda _=False, m=mode: self.set_view(m))
             self.view_btns.addButton(b)
             vb.addWidget(b)
-        create = QPushButton("＋  Создать профиль")
+        create = QPushButton("Создать профиль")
         create.setObjectName("Primary")
         create.clicked.connect(self.create_profile)
         top = QHBoxLayout()
-        top.setSpacing(10)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
         top.addWidget(self.title)
         top.addStretch()
         top.addWidget(self.search)
@@ -120,14 +154,16 @@ class MainWindow(QMainWindow):
         self.group_bar = QWidget()
         gb = QHBoxLayout(self.group_bar)
         gb.setContentsMargins(0, 0, 0, 0)
+        gb.setSpacing(8)
         self.group_info = QLabel()
         self.group_info.setObjectName("Muted")
-        run_all = QPushButton("▶  Запустить все")
+        run_all = QPushButton("Запустить все")
         run_all.clicked.connect(self.launch_group)
-        close_all = QPushButton("■  Закрыть все")
+        close_all = QPushButton("Закрыть все")
         close_all.clicked.connect(self.close_group)
-        gmore = QToolButton()
-        gmore.setText("•••")
+        gmore = self.gmore = QToolButton()
+        gmore.setFixedSize(32, 32)
+        gmore.setToolTip("Действия с группой")
         gmore.clicked.connect(lambda: self._group_menu(self.section[1], gmore.mapToGlobal(gmore.rect().bottomLeft())))
         gb.addWidget(self.group_info)
         gb.addStretch()
@@ -139,7 +175,7 @@ class MainWindow(QMainWindow):
         self.cards_host = QWidget()
         self.cards_host.setObjectName("Page")
         self.flow = FlowLayout(self.cards_host)
-        self.flow.setContentsMargins(0, 4, 0, 20)
+        self.flow.setContentsMargins(0, 0, 0, 24)
         self.list_layout = None
         self.scroll = QScrollArea()
         self.scroll.setObjectName("Scroll")
@@ -151,8 +187,8 @@ class MainWindow(QMainWindow):
 
         self.profiles_page = QWidget()
         pl = QVBoxLayout(self.profiles_page)
-        pl.setContentsMargins(28, 20, 28, 0)
-        pl.setSpacing(14)
+        pl.setContentsMargins(32, 24, 32, 0)
+        pl.setSpacing(16)
         pl.addWidget(self.topbar)
         pl.addWidget(self.group_bar)
         pl.addWidget(self.scroll, 1)
@@ -176,6 +212,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         self._menus()
+        self._paint_icons()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(max(1, int(self.s["refresh_seconds"])) * 1000)
@@ -241,21 +278,22 @@ class MainWindow(QMainWindow):
         self.nav.blockSignals(True)
         self.nav.clear()
 
-        def add(text, data, count=None):
-            it = QListWidgetItem(text + (f"   {count}" if count else ""))
+        def add(text, data, name, count=None):
+            it = QListWidgetItem(icon(name, color("muted")), text)
             it.setData(ROLE, data)
+            it.setData(COUNT, count)
             self.nav.addItem(it)
             return it
 
-        add("◎   Все профили", ("all",), len(profiles))
-        add("★   Избранное", ("favorites",), sum(p.favorite for p in profiles))
-        add("◷   Недавно открытые", ("recent",))
-        head = QListWidgetItem("ГРУППЫ")
+        add("Все профили", ("all",), "layers", len(profiles))
+        add("Избранное", ("favorites",), "star", sum(p.favorite for p in profiles))
+        add("Недавно открытые", ("recent",), "clock")
+        head = QListWidgetItem("Группы")
         head.setFlags(Qt.NoItemFlags)
         self.nav.addItem(head)
         for g in self.groups:
-            add(f"▸   {g.name}", ("group", g.id), sum(p.group_id == g.id for p in profiles))
-        add("＋  Новая группа", ("new_group",))
+            add(g.name, ("group", g.id), "folder", sum(p.group_id == g.id for p in profiles))
+        add("Новая группа", ("new_group",), "plus")
         self.nav.blockSignals(False)
 
     def visible_profiles(self) -> list[Profile]:
@@ -352,10 +390,10 @@ class MainWindow(QMainWindow):
     def _empty_text(self):
         if self.search.text().strip():
             return "Ничего не найдено"
-        return {"favorites": "В избранном пока пусто.\nДобавьте профиль через меню «•••» на карточке.",
-                "recent": "Здесь появятся профили, которые вы запускали.",
-                "group": "В группе пока нет профилей.\nПереместите профиль через меню «•••» на карточке."
-                }.get(self.section[0], "Профилей пока нет.\nНажмите «Создать профиль» или ⌘N.")
+        return {"favorites": "В избранном пока пусто\nДобавьте профиль через меню «⋯» на карточке",
+                "recent": "Здесь появятся профили, которые вы запускали",
+                "group": "В группе пока нет профилей\nПереместите профиль через меню «⋯» на карточке"
+                }.get(self.section[0], "Профилей пока нет\nНажмите «Создать профиль» или ⌘N")
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -647,8 +685,19 @@ class MainWindow(QMainWindow):
         self._close(targets, f"профили группы ({len(targets)})")
 
     # ---------- прочее ----------
+    def _paint_icons(self):
+        """Иконки вне карточек; перерисовываются при смене темы."""
+        self.logo_mark.setPixmap(icon("key-round", color("accent"), 18).pixmap(18, 18))
+        for i, name in enumerate(("settings", "info")):
+            self.bottom_nav.item(i).setIcon(icon(name, color("muted")))
+        for b, name in zip(self.view_btns.buttons(), ("layout-grid", "list")):
+            b.setIcon(icon(name, color("secondary")))
+        self.gmore.setIcon(icon("ellipsis", color("secondary")))
+
     def apply_theme(self, theme):
         QApplication.instance().setStyleSheet(stylesheet(theme))
+        self._paint_icons()
+        self.reload()
 
     def closeEvent(self, e):
         self.s.set("window_geometry", bytes(self.saveGeometry().toBase64()).decode())

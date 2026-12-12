@@ -6,7 +6,8 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFormLayout, QG
 
 from ..models import Group, Profile, Service
 from ..services.credits import KINDS, get_key
-from .theme import PROFILE_COLORS, PROFILE_ICONS
+from .icons import PROFILE_ICONS, icon, profile_icon_name
+from .theme import PROFILE_COLORS, color
 
 
 class ProfileDialog(QDialog):
@@ -59,10 +60,12 @@ class ProfileDialog(QDialog):
         for i, ic in enumerate(PROFILE_ICONS):
             b = QToolButton()
             b.setObjectName("IconBtn")
-            b.setText(ic)
+            b.setIcon(icon(ic, color("secondary"), 18))
+            b.setProperty("icon_name", ic)
+            b.setToolTip(ic)
             b.setCheckable(True)
             b.setFixedSize(36, 36)
-            b.setChecked(ic == p.icon)
+            b.setChecked(ic == profile_icon_name(p.icon))
             self.icons.addButton(b)
             igrid.addWidget(b, i // 10, i % 10)
         if not self.icons.checkedButton():
@@ -71,9 +74,10 @@ class ProfileDialog(QDialog):
         iw.setLayout(igrid)
 
         form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)   # на macOS поля иначе узкие
-        form.setVerticalSpacing(10)
+        form.setVerticalSpacing(12)
+        form.setHorizontalSpacing(16)
         form.addRow("Название *", self.name)
         form.addRow("Описание", self.desc)
         form.addRow("Email", self.email)
@@ -119,7 +123,7 @@ class ProfileDialog(QDialog):
             site=self.site.text().strip(),
             group_id=self.group.currentData(),
             color=self.colors.checkedButton().property("color"),
-            icon=self.icons.checkedButton().text(),
+            icon=self.icons.checkedButton().property("icon_name"),
         )
 
 
@@ -130,9 +134,10 @@ class ServicesEditor(QWidget):
         super().__init__()
         self.rows = []
         self.box = QVBoxLayout()
-        self.box.setSpacing(6)
+        self.box.setSpacing(8)
         self.box.setContentsMargins(0, 0, 0, 0)
-        add = QPushButton("＋  Добавить сервис")
+        add = QPushButton("Добавить сервис")
+        add.setIcon(icon("plus", color("secondary"), 14))
         add.clicked.connect(lambda: self.add_row())
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -153,20 +158,22 @@ class ServicesEditor(QWidget):
         key.setEchoMode(QLineEdit.Password)
         key.setToolTip("Хранится в Связке ключей macOS. Чтобы заменить — введите новый.")
         has_key = bool(sv and sv.id and get_key(sv))
-        key.setPlaceholderText("ключ сохранён ✓" if has_key else "API-ключ (необязательно)")
+        key.setPlaceholderText("Ключ сохранён" if has_key else "API-ключ, необязательно")
         note = QLineEdit(sv.note if sv else "")
-        note.setPlaceholderText("Как пользуетесь: API, сайт, бесплатный тариф…")
+        note.setPlaceholderText("Как пользуетесь: API, сайт, бесплатный тариф")
         remove = QToolButton()
-        remove.setText("✕")
+        remove.setIcon(icon("x", color("muted")))
+        remove.setFixedSize(32, 32)
         remove.setToolTip("Убрать сервис (ключ тоже удалится)")
         top = QHBoxLayout()
+        top.setSpacing(8)
         top.addWidget(kind)
         top.addWidget(name, 1)
         top.addWidget(key, 2)
         top.addWidget(remove)
         w = QWidget()
         wl = QVBoxLayout(w)
-        wl.setContentsMargins(0, 0, 0, 4)
+        wl.setContentsMargins(0, 0, 0, 0)
         wl.setSpacing(4)
         wl.addLayout(top)
         wl.addWidget(note)

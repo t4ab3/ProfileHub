@@ -9,7 +9,7 @@ class Profile:
     dir_name: str                     # имя папки профиля внутри данных Chrome
     description: str = ""
     color: str = "#6E7BFF"
-    icon: str = "🌐"
+    icon: str = "globe"
     email: str = ""
     site: str = ""
     group_id: Optional[int] = None

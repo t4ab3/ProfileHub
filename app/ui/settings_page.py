@@ -128,8 +128,8 @@ class SettingsPage(QScrollArea):
         form.addRow("При запуске открывать", start)
 
         lay = QVBoxLayout(body)
-        lay.setContentsMargins(28, 24, 28, 28)
-        lay.setSpacing(10)
+        lay.setContentsMargins(32, 24, 32, 32)
+        lay.setSpacing(12)
         for w in (title, section("Оформление")):
             lay.addWidget(w)
         tf = QFormLayout()
@@ -244,8 +244,8 @@ class AboutPage(QWidget):
         paths.setWordWrap(True)
         paths.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 28)
-        lay.setSpacing(14)
+        lay.setContentsMargins(32, 24, 32, 32)
+        lay.setSpacing(16)
         lay.addWidget(t)
         lay.addWidget(text)
         lay.addWidget(paths)

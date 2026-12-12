@@ -1,84 +1,120 @@
-"""Тёмная и светлая темы (QSS)."""
+"""Темы ProfileHub: графит и латунь (QSS).
+
+Направление: связка ключей с бирками. Поверхности нейтральные, цвет несут бирки профилей,
+шкала кредитов и лампа запущенного профиля. Акцент — латунь, только для главного действия."""
 from string import Template
 
+# Цвета бирок — содержимое профилей, хранятся в базе, поэтому значения прежние.
 PROFILE_COLORS = ["#6E7BFF", "#3DD68C", "#FF6B6B", "#FFB547", "#4CC9F0",
                   "#C77DFF", "#FF8FAB", "#2EC4B6", "#F4A261", "#94A3B8"]
-PROFILE_ICONS = ["🌐", "🎙️", "🔍", "💼", "🏠", "⭐", "🎵", "📧", "🛒", "🎮",
-                 "📊", "🧪", "🔐", "🚀", "🎨", "📱", "🤖", "💬", "📁", "🦊"]
 
 PALETTES = {
-    "dark": dict(bg="#101114", side="#0B0C0E", card="#17181C", card_hover="#1D1F24",
-                 border="#25272D", border_hover="#3A3D46", text="#E8E9ED", muted="#8B8F9A",
-                 input="#1A1B20", accent="#6E7BFF", accent_hover="#8290FF", chip="#22242A",
-                 sel="#1C1E25", danger="#FF6B6B", green="#3DD68C"),
-    "light": dict(bg="#F7F7F9", side="#EEEEF2", card="#FFFFFF", card_hover="#FBFBFD",
-                  border="#E2E3E8", border_hover="#C9CBD3", text="#16171B", muted="#6B6F7A",
-                  input="#FFFFFF", accent="#5865F2", accent_hover="#6E7BFF", chip="#F0F1F4",
-                  sel="#E3E5EE", danger="#E5484D", green="#1FA463"),
+    "dark": dict(side="#0f0f10", bg="#141415", card="#19191b", raised="#232325",
+                 line="rgba(237,237,237,0.08)", line_hover="rgba(237,237,237,0.16)",
+                 text="#ededed", secondary="#a1a1a6", muted="#85858b",
+                 accent="#d4a24c", accent_hover="#deb062", on_accent="#1a1407",
+                 green="#4cc38a", danger="#e5484d", warn="#d4a24c"),
+    "light": dict(side="#f4f4f5", bg="#fafafa", card="#ffffff", raised="#ececee",
+                  line="rgba(23,23,23,0.08)", line_hover="rgba(23,23,23,0.18)",
+                  text="#171717", secondary="#525252", muted="#737373",
+                  accent="#d4a24c", accent_hover="#c8963f", on_accent="#1a1407",
+                  green="#16a34a", danger="#dc2626", warn="#a16207"),
 }
+
+MONO = "Menlo"
 
 QSS = Template("""
 * { color: $text; font-size: 13px; }
 QMainWindow, #Content, QDialog, #Page { background: $bg; }
 QScrollArea, #Scroll > QWidget > QWidget { background: transparent; border: none; }
-#Sidebar { background: $side; border-right: 1px solid $border; }
-#Logo { font-size: 17px; font-weight: 700; padding: 18px 16px 10px 16px; }
+QToolTip { background: $raised; color: $text; border: 1px solid $line; padding: 4px 8px; }
+
+/* боковая панель */
+#Sidebar { background: $side; border-right: 1px solid $line; }
+#Logo { font-size: 16px; font-weight: 600; }
 #SideList { background: transparent; border: none; outline: 0; }
-#SideList::item { padding: 7px 10px; margin: 1px 8px; border-radius: 7px; color: $muted; }
-#SideList::item:hover { background: $sel; color: $text; }
-#SideList::item:selected { background: $sel; color: $text; }
-#SideList::item:disabled { color: $muted; font-size: 11px; font-weight: 600; padding-top: 14px; background: transparent; }
-#Title { font-size: 20px; font-weight: 700; }
-#Muted, QLabel[muted="true"] { color: $muted; }
-#Section { font-size: 15px; font-weight: 600; padding-top: 10px; }
-QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
-    background: $input; border: 1px solid $border; border-radius: 8px; padding: 6px 10px;
-    selection-background-color: $accent;
-}
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus { border: 1px solid $accent; }
-QComboBox::drop-down { border: none; width: 18px; }
-QComboBox QAbstractItemView { background: $card; border: 1px solid $border; selection-background-color: $sel; }
-QPushButton {
-    background: $chip; border: 1px solid $border; border-radius: 8px; padding: 6px 14px;
-}
-QPushButton:hover { border-color: $border_hover; background: $card_hover; }
-QPushButton:disabled { color: $muted; }
-QPushButton#Primary { background: $accent; border: 1px solid $accent; color: white; font-weight: 600; }
-QPushButton#Primary:hover { background: $accent_hover; }
-QPushButton#Danger { color: $danger; }
-QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 4px 8px; }
-QToolButton:hover { background: $chip; border-color: $border; }
-QToolButton:checked { background: $sel; border-color: $border_hover; }
-QToolButton::menu-indicator { image: none; }
-#Card { background: $card; border: 1px solid $border; border-radius: 12px; }
-#Card:hover { background: $card_hover; border-color: $border_hover; }
-#CardName { font-size: 14px; font-weight: 600; }
-#Chip { background: $chip; border-radius: 6px; padding: 2px 7px; color: $muted; font-size: 11px; }
-#Status { color: $muted; font-size: 12px; }
-#StatusOn { color: $green; font-size: 12px; }
+#SideList::item { height: 32px; padding: 0 8px; margin: 2px 8px; border-radius: 8px; color: $secondary; }
+#SideList::item:hover { background: $raised; color: $text; }
+#SideList::item:selected { background: $raised; color: $text; }
+#SideList::item:disabled { height: 20px; padding: 20px 8px 4px 8px; color: $muted; font-size: 12px;
+                           background: transparent; }
+
+/* заголовки и текст */
+#Title { font-size: 24px; font-weight: 500; }
+#Section { font-size: 15px; font-weight: 500; padding-top: 16px; }
+#Muted { color: $muted; }
 #Empty { color: $muted; font-size: 14px; }
-#ServiceName { font-size: 12px; font-weight: 600; }
-#CreditsOk { color: $green; font-size: 12px; }
-#CreditsLow { color: $danger; font-size: 12px; }
-QMenu { background: $card; border: 1px solid $border; border-radius: 8px; padding: 4px; }
-QMenu::item { padding: 6px 22px 6px 12px; border-radius: 5px; }
-QMenu::item:selected { background: $sel; }
-QMenu::separator { height: 1px; background: $border; margin: 4px 6px; }
+
+/* поля и кнопки */
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
+    background: $raised; border: 1px solid $line; border-radius: 8px; padding: 6px 12px;
+    selection-background-color: $accent; selection-color: $on_accent;
+}
+QLineEdit:focus, QComboBox:focus { border: 1px solid $accent; }
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox QAbstractItemView { background: $card; border: 1px solid $line; selection-background-color: $raised; }
+QPushButton { background: $raised; border: 1px solid $line; border-radius: 8px; padding: 6px 12px; }
+QPushButton:hover { border-color: $line_hover; }
+QPushButton:pressed { background: $card; }
+QPushButton:focus { border-color: $accent; }
+QPushButton:disabled { color: $muted; }
+QPushButton#Primary { background: $accent; border: 1px solid $accent; color: $on_accent; font-weight: 500; }
+QPushButton#Primary:hover { background: $accent_hover; border-color: $accent_hover; }
+QToolButton { background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 4px; }
+QToolButton:hover { background: $raised; }
+QToolButton:checked { background: $raised; border-color: $line; }
+QToolButton::menu-indicator { image: none; }
 QCheckBox { spacing: 8px; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: $border; border-radius: 4px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: $border_hover; }
+
+/* карточка профиля */
+#Card { background: $card; border: 1px solid $line; border-radius: 12px; }
+#Card:hover { border-color: $line_hover; }
+#CardName { font-size: 14px; font-weight: 500; }
+#Email { color: $secondary; }
+#Chip { background: $raised; border-radius: 4px; padding: 2px 6px; color: $secondary; font-size: 12px; }
+#Status { color: $muted; font-size: 12px; }
+#LampOff { background: transparent; border: 1px solid $muted; border-radius: 4px; }
+#LampOn { background: $green; border: 1px solid $green; border-radius: 4px; }
+#ServiceName { color: $secondary; font-size: 12px; }
+#Figure { font-size: 12px; font-weight: 500; color: $text; }
+#FigureLow { font-size: 12px; font-weight: 500; color: $danger; }
+#ServiceNote { color: $muted; font-size: 12px; }
+#ServiceError { color: $danger; font-size: 12px; }
+QProgressBar { background: $raised; border: none; border-radius: 2px; max-height: 4px; min-height: 4px; }
+QProgressBar#Gauge::chunk { background: $green; border-radius: 2px; }
+QProgressBar#GaugeWarn::chunk { background: $warn; border-radius: 2px; }
+QProgressBar#GaugeLow::chunk { background: $danger; border-radius: 2px; }
+
+/* меню и прокрутка */
+QMenu { background: $card; border: 1px solid $line; border-radius: 10px; padding: 4px; }
+QMenu::item { padding: 6px 24px 6px 12px; border-radius: 6px; }
+QMenu::item:selected { background: $raised; }
+QMenu::separator { height: 1px; background: $line; margin: 4px 8px; }
+QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
+QScrollBar::handle:vertical { background: $raised; border-radius: 4px; min-height: 32px; }
+QScrollBar::handle:vertical:hover { background: $muted; }
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }
+
+/* окно профиля */
 #Swatch { border-radius: 12px; border: 2px solid transparent; }
 #Swatch:checked { border: 2px solid $text; }
-#IconBtn { font-size: 18px; border-radius: 8px; padding: 0; }
-#IconBtn:checked { background: $sel; border: 1px solid $accent; }
+#IconBtn { border-radius: 8px; padding: 0; }
+#IconBtn:checked { background: $raised; border: 1px solid $accent; }
 """)
 
 
+_current = {"theme": "dark"}
+
+
+def palette(theme: str | None = None) -> dict:
+    return PALETTES.get(theme or _current["theme"], PALETTES["dark"])
+
+
+def color(role: str) -> str:
+    """Цвет роли текущей темы — для иконок, которые рисуются не через QSS."""
+    return palette()[role]
+
+
 def stylesheet(theme: str) -> str:
-    return QSS.substitute(PALETTES.get(theme, PALETTES["dark"]))
-
-
-def palette(theme: str) -> dict:
-    return PALETTES.get(theme, PALETTES["dark"])
+    _current["theme"] = theme
+    return QSS.substitute(palette(theme), mono=MONO)
