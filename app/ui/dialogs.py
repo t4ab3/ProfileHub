@@ -4,16 +4,18 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFormLayout, QG
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
-from ..models import Group, Profile
+from ..models import Group, Profile, Service
+from ..services.credits import KINDS, get_key
 from .theme import PROFILE_COLORS, PROFILE_ICONS
 
 
 class ProfileDialog(QDialog):
-    def __init__(self, parent, groups: list[Group], profile: Profile | None = None, group_id=None):
+    def __init__(self, parent, groups: list[Group], profile: Profile | None = None, group_id=None,
+                 services: list[Service] = ()):
         super().__init__(parent)
         edit = profile is not None
         self.setWindowTitle("Изменить профиль" if edit else "Новый профиль")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(620)
         p = profile or Profile(id="", name="", dir_name="", group_id=group_id)
 
         title = QLabel(self.windowTitle())
@@ -70,6 +72,7 @@ class ProfileDialog(QDialog):
 
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)   # на macOS поля иначе узкие
         form.setVerticalSpacing(10)
         form.addRow("Название *", self.name)
         form.addRow("Описание", self.desc)
@@ -78,6 +81,8 @@ class ProfileDialog(QDialog):
         form.addRow("Группа", self.group)
         form.addRow("Цвет", crow)
         form.addRow("Иконка", iw)
+        self.services = ServicesEditor(services)
+        form.addRow("Сервисы", self.services)
 
         self.error = QLabel()
         self.error.setStyleSheet("color: #FF6B6B;")
@@ -116,6 +121,73 @@ class ProfileDialog(QDialog):
             color=self.colors.checkedButton().property("color"),
             icon=self.icons.checkedButton().text(),
         )
+
+
+class ServicesEditor(QWidget):
+    """Список сервисов профиля: ElevenLabs (с API-ключом и проверкой кредитов) или любой другой."""
+
+    def __init__(self, services):
+        super().__init__()
+        self.rows = []
+        self.box = QVBoxLayout()
+        self.box.setSpacing(6)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        add = QPushButton("＋  Добавить сервис")
+        add.clicked.connect(lambda: self.add_row())
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(self.box)
+        lay.addWidget(add, 0, Qt.AlignLeft)
+        for sv in services:
+            self.add_row(sv)
+
+    def add_row(self, sv: Service | None = None):
+        kind = QComboBox()
+        for k, title in KINDS.items():
+            kind.addItem(title, k)
+        kind.addItem("Другой сервис", "custom")
+        kind.setCurrentIndex(max(0, kind.findData(sv.kind if sv else "elevenlabs")))
+        name = QLineEdit(sv.name if sv and sv.kind == "custom" else "")
+        name.setPlaceholderText("Название сервиса")
+        key = QLineEdit()
+        key.setEchoMode(QLineEdit.Password)
+        key.setToolTip("Хранится в Связке ключей macOS. Чтобы заменить — введите новый.")
+        has_key = bool(sv and sv.id and get_key(sv))
+        key.setPlaceholderText("ключ сохранён ✓" if has_key else "API-ключ (необязательно)")
+        note = QLineEdit(sv.note if sv else "")
+        note.setPlaceholderText("Как пользуетесь: API, сайт, бесплатный тариф…")
+        remove = QToolButton()
+        remove.setText("✕")
+        remove.setToolTip("Убрать сервис (ключ тоже удалится)")
+        top = QHBoxLayout()
+        top.addWidget(kind)
+        top.addWidget(name, 1)
+        top.addWidget(key, 2)
+        top.addWidget(remove)
+        w = QWidget()
+        wl = QVBoxLayout(w)
+        wl.setContentsMargins(0, 0, 0, 4)
+        wl.setSpacing(4)
+        wl.addLayout(top)
+        wl.addWidget(note)
+        row = dict(id=sv.id if sv else None, kind=kind, name=name, key=key, note=note, widget=w)
+        kind.currentIndexChanged.connect(lambda: name.setVisible(kind.currentData() == "custom"))
+        name.setVisible(kind.currentData() == "custom")
+        remove.clicked.connect(lambda: (self.rows.remove(row), w.hide(), w.deleteLater(), self.window().adjustSize()))
+        self.rows.append(row)
+        self.box.addWidget(w)
+        if self.isVisible():
+            self.window().adjustSize()   # окно растёт под новую строку
+
+    def values(self) -> list[dict]:
+        out = []
+        for r in self.rows:
+            k = r["kind"].currentData()
+            out.append(dict(id=r["id"], kind=k,
+                            name=r["name"].text().strip() if k == "custom" else KINDS[k],
+                            note=r["note"].text().strip(),
+                            key=r["key"].text().strip() or None))   # пусто — оставить прежний ключ
+        return out
 
 
 def ask_delete(parent, p: Profile, confirm_data: bool) -> str | None:

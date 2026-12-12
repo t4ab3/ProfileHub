@@ -7,7 +7,8 @@ from pathlib import Path
 
 from ..config import Settings
 from ..database import Database
-from ..models import Profile
+from ..models import Profile, Service
+from . import credits
 from .chrome import ChromeController, find_chrome
 
 
@@ -65,6 +66,8 @@ class ProfileService:
     def delete(self, p: Profile, with_data: bool):
         if self.is_running(p):
             raise ProfileError("Профиль открыт в Chrome. Сначала закройте его.")
+        for sv in self.db.services(p.id):   # строки удалятся каскадом, ключи — вручную
+            credits.delete_key(sv)
         self.db.delete_profile(p.id)
         if with_data:
             shutil.rmtree(self.profile_path(p), ignore_errors=True)
@@ -95,7 +98,57 @@ class ProfileService:
             dst = self.profile_path(copy)
             dst.rmdir()
             shutil.copytree(src, dst, symlinks=True)
+        # копия входит в те же аккаунты, поэтому и сервисы с ключами те же
+        for sv in self.db.services(p.id):
+            key = credits.get_key(sv)
+            sv.id, sv.profile_id = None, copy.id
+            self.db.save_service(sv)
+            if key:
+                credits.set_key(sv, key)
         return copy
+
+    # --- сервисы ---
+    def save_services(self, pid: str, rows: list[dict]):
+        """rows: {'id', 'kind', 'name', 'note', 'key'}; key=None — не менять, '' — убрать.
+        Сервисы профиля, которых нет в rows, удаляются вместе с ключами."""
+        keep = set()
+        for r in rows:
+            name = (r.get("name") or credits.KINDS.get(r["kind"], "")).strip()
+            if not name:
+                continue
+            sv = self.db.service(r["id"]) if r.get("id") else None
+            if sv is None or sv.profile_id != pid:
+                sv = Service(id=None, profile_id=pid, kind=r["kind"], name=name)
+            key_changed = r.get("key") is not None or sv.kind != r["kind"]
+            sv.kind, sv.name, sv.note = r["kind"], name, (r.get("note") or "").strip()
+            if key_changed:   # старый остаток кредитов больше не про этот ключ
+                sv.used = sv.quota = sv.reset_at = sv.checked_at = None
+                sv.error = ""
+            self.db.save_service(sv)
+            if r.get("key") is not None:
+                credits.set_key(sv, r["key"].strip())
+            keep.add(sv.id)
+        for sv in self.db.services(pid):
+            if sv.id not in keep:
+                credits.delete_key(sv)
+                self.db.delete_service(sv.id)
+
+    def checkable(self) -> list[tuple[Service, str]]:
+        """Сервисы, у которых можно проверить кредиты: (сервис, ключ)."""
+        out = []
+        for sv in self.db.services():
+            if sv.kind in credits.FETCHERS and (key := credits.get_key(sv)):
+                out.append((sv, key))
+        return out
+
+    def apply_credits(self, sid: int, result: dict | None, error: str = ""):
+        sv = self.db.service(sid)
+        if not sv:
+            return
+        if result:
+            sv.used, sv.quota, sv.reset_at = result["used"], result["quota"], result["reset_at"]
+        sv.error, sv.checked_at = error, time.time()
+        self.db.save_service(sv)
 
     # --- запуск ---
     def launch(self, p: Profile, url: str = ""):

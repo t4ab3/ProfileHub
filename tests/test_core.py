@@ -76,3 +76,91 @@ def test_backup_rotation(svc, tmp_path):
     for _ in range(5):
         create_backup(svc.db.conn, tmp_path / "b", keep=3)
     assert len(list_backups(tmp_path / "b")) == 3
+
+
+# --- сервисы и кредиты ---
+class FakeKeyring:
+    """Вместо настоящей Связки ключей — словарь, чтобы тесты её не трогали."""
+    def __init__(self):
+        self.d = {}
+
+    def get_password(self, s, a):
+        return self.d.get((s, a))
+
+    def set_password(self, s, a, v):
+        self.d[(s, a)] = v
+
+    def delete_password(self, s, a):
+        del self.d[(s, a)]
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    from app.services import credits
+    kr = FakeKeyring()
+    monkeypatch.setattr(credits, "_keyring", lambda: kr)
+    return kr
+
+
+def test_services_keys_lifecycle(svc, keys):
+    from app.services.credits import get_key
+    p = svc.create("ElevenLabs 1")
+    svc.save_services(p.id, [dict(id=None, kind="elevenlabs", name="ElevenLabs", note="API", key="sk-1"),
+                             dict(id=None, kind="custom", name="Suno", note="сайт", key=None)])
+    el, suno = svc.db.services(p.id)
+    assert (el.name, suno.name, get_key(el), get_key(suno)) == ("ElevenLabs", "Suno", "sk-1", "")
+    assert [s.id for s, _ in svc.checkable()] == [el.id]           # проверять кредиты можно только у ElevenLabs
+
+    svc.apply_credits(el.id, {"used": 1500, "quota": 10000, "reset_at": None})
+    assert svc.db.service(el.id).left == 8500
+    svc.save_services(p.id, [dict(id=el.id, kind="elevenlabs", name="ElevenLabs", note="API", key=None)])
+    assert get_key(el) == "sk-1" and svc.db.service(el.id).left == 8500   # ключ не трогали — всё на месте
+    assert svc.db.service(suno.id) is None                                    # убранный сервис удалён
+    svc.save_services(p.id, [dict(id=el.id, kind="elevenlabs", name="ElevenLabs", key="sk-2")])
+    assert get_key(el) == "sk-2" and svc.db.service(el.id).left is None    # новый ключ — старый остаток сброшен
+
+    copy = svc.duplicate(p, "копия")
+    (csv,) = svc.db.services(copy.id)
+    assert get_key(csv) == "sk-2" and csv.id != el.id                     # копия — с тем же ключом
+
+    svc.delete(p, with_data=False)
+    assert get_key(el) == "" and svc.db.services(p.id) == []              # ключ ушёл вместе с профилем
+    assert get_key(csv) == "sk-2"
+
+
+def test_restore_old_backup_adds_new_tables(svc, tmp_path, keys):
+    old = tmp_path / "old.db"
+    c = sqlite3.connect(old)
+    c.executescript("CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT);"
+                    "CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT, dir_name TEXT, description TEXT,"
+                    " color TEXT, icon TEXT, email TEXT, site TEXT, group_id INTEGER, favorite INTEGER,"
+                    " created_at REAL, last_launched REAL);")
+    c.close()
+    restore_backup(svc.db.conn, old, tmp_path / "b")
+    svc.db.migrate()
+    assert svc.db.services() == []
+
+
+def test_fetch_elevenlabs(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    from app.services import credits
+
+    def fake(resp=None, code=None, body=None):
+        def urlopen(req, timeout):
+            assert req.full_url == "https://api.elevenlabs.io/v1/user/subscription"
+            assert req.get_header("Xi-api-key") == "k"
+            if code:
+                raise urllib.error.HTTPError(req.full_url, code, "", {}, io.BytesIO(json.dumps(body).encode()))
+            return io.BytesIO(json.dumps(resp).encode())
+        monkeypatch.setattr(credits.urllib.request, "urlopen", urlopen)
+
+    fake({"character_count": 2000, "character_limit": 10000, "next_character_count_reset_unix": 1800000000})
+    assert credits.fetch_elevenlabs("k") == {"used": 2000, "quota": 10000, "reset_at": 1800000000.0}
+    fake(code=401, body={"detail": {"status": "missing_permissions"}})
+    with pytest.raises(credits.CreditsError, match="User: Read"):
+        credits.fetch_elevenlabs("k")
+    fake(code=401, body={"detail": {"status": "invalid_api_key"}})
+    with pytest.raises(credits.CreditsError, match="не подходит"):
+        credits.fetch_elevenlabs("k")

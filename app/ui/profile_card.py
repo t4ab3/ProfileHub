@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
-from ..models import Profile
+from ..models import Profile, Service
 
 
 def sites(p: Profile) -> list[str]:
@@ -33,6 +33,25 @@ def ago(ts: float | None) -> str:
     return time.strftime("%d.%m.%Y", time.localtime(ts))
 
 
+def num(n: int) -> str:
+    return f"{n:,}".replace(",", "\u202f")   # 10 000 с узким пробелом
+
+
+def service_text(sv: Service) -> tuple[str, str]:
+    """(текст остатка, objectName для цвета)."""
+    if sv.left is not None:
+        low = sv.quota and sv.left / sv.quota < 0.1
+        text = f"{num(sv.left)} из {num(sv.quota)}"
+        if sv.error:
+            text += " (устарело)"
+        return text, "CreditsLow" if low else "CreditsOk"
+    if sv.error:
+        return sv.error, "CreditsLow"
+    if sv.note:
+        return sv.note, "Muted"
+    return ("проверяю…" if sv.kind != "custom" else ""), "Muted"
+
+
 class Avatar(QLabel):
     def __init__(self, p: Profile, size: int):
         super().__init__(p.icon)
@@ -48,7 +67,7 @@ class ProfileCard(QFrame):
     stop = Signal(object)
     menu_requested = Signal(object, QPoint)
 
-    def __init__(self, p: Profile, running: bool, mode: str = "grid"):
+    def __init__(self, p: Profile, running: bool, mode: str = "grid", services: list[Service] = ()):
         super().__init__()
         self.profile = p
         self.setObjectName("Card")
@@ -75,8 +94,23 @@ class ProfileCard(QFrame):
             chips.addWidget(c, 0, Qt.AlignVCenter)
         chips.addStretch()
 
+        svc_rows = []
+        for sv in services:
+            text, kind = service_text(sv)
+            n = QLabel(sv.name)
+            n.setObjectName("ServiceName")
+            v = QLabel(text)
+            v.setObjectName(kind)
+            tip = [sv.note] if sv.note else []
+            if sv.reset_at:
+                tip.append("кредиты обновятся " + time.strftime("%d.%m.%Y", time.localtime(sv.reset_at)))
+            if sv.checked_at:
+                tip.append("проверено " + ago(sv.checked_at))
+            v.setToolTip("\n".join(tip))
+            svc_rows.append((n, v))
+
         if mode == "grid":
-            self.setFixedSize(272, 176)
+            self.setFixedSize(272, 176 + 22 * len(svc_rows))
             top = QHBoxLayout()
             top.setSpacing(12)
             top.addWidget(Avatar(p, 44))
@@ -94,6 +128,13 @@ class ProfileCard(QFrame):
             lay.addLayout(top)
             lay.addLayout(chips)
             lay.addWidget(self.status)
+            for n, v in svc_rows:
+                row = QHBoxLayout()
+                row.addWidget(n)
+                row.addStretch()
+                row.addWidget(v)
+                v.setMaximumWidth(170)
+                lay.addLayout(row)
             lay.addStretch()
             lay.addLayout(bottom)
             for w in (name, email):
@@ -111,6 +152,17 @@ class ProfileCard(QFrame):
             col.addWidget(email)
             lay.addLayout(col, 3)
             lay.addLayout(chips, 3)
+            if svc_rows:
+                col2 = QVBoxLayout()
+                col2.setSpacing(0)
+                for n, v in svc_rows[:2]:   # в строке списка помещаются два сервиса
+                    r = QHBoxLayout()
+                    r.setSpacing(6)
+                    r.addWidget(n)
+                    r.addWidget(v)
+                    r.addStretch()
+                    col2.addLayout(r)
+                lay.addLayout(col2, 3)
             lay.addWidget(self.status, 2)
             lay.addWidget(self.button)
             lay.addWidget(more)

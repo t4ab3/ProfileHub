@@ -213,6 +213,7 @@ class SettingsPage(QScrollArea):
             return
         try:
             restore_backup(self.svc.db.conn, Path(path), config.BACKUP_DIR)
+            self.svc.db.migrate()   # в старой копии может не быть новых таблиц
         except Exception as e:
             QMessageBox.warning(self, "Ошибка", str(e))
             return
@@ -236,7 +237,7 @@ class AboutPage(QWidget):
             "не хранит пароли и не читает cookies.\n\n"
             "Горячие клавиши:\n"
             "⌘N — новый профиль   ⌘F — поиск   ⌘L — плитки/список\n"
-            "⌘1 / ⌘2 / ⌘3 — все / избранное / недавние   ⌘, — настройки   ⌘R — обновить статусы")
+            "⌘1 / ⌘2 / ⌘3 — все / избранное / недавние   ⌘, — настройки   ⌘R — обновить статусы   ⌘⇧R — обновить кредиты")
         text.setWordWrap(True)
         paths = QLabel(f"База: {config.DB_PATH}\nПрофили Chrome: {svc.data_dir}")
         paths.setObjectName("Muted")

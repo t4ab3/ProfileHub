@@ -3,7 +3,7 @@ import sqlite3
 from dataclasses import astuple, fields
 from pathlib import Path
 
-from .models import Group, Profile
+from .models import Group, Profile, Service
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups (
@@ -24,9 +24,22 @@ CREATE TABLE IF NOT EXISTS profiles (
     created_at    REAL NOT NULL,
     last_launched REAL
 );
+CREATE TABLE IF NOT EXISTS services (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    used       INTEGER,
+    quota      INTEGER,
+    reset_at   REAL,
+    checked_at REAL,
+    error      TEXT NOT NULL DEFAULT ''
+);
 """
 
 PROFILE_COLS = [f.name for f in fields(Profile)]
+SERVICE_COLS = [f.name for f in fields(Service)]
 
 
 class Database:
@@ -35,6 +48,10 @@ class Database:
         self.path = path
         self.conn = sqlite3.connect(path)
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.migrate()
+
+    def migrate(self):
+        """Создаёт недостающие таблицы (в т.ч. после восстановления старой резервной копии)."""
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 
@@ -88,3 +105,29 @@ class Database:
         """Профили группы остаются, просто без группы."""
         with self.conn:
             self.conn.execute("DELETE FROM groups WHERE id=?", (gid,))
+
+    # --- сервисы профилей ---
+    def services(self, pid: str | None = None) -> list[Service]:
+        q = f"SELECT {','.join(SERVICE_COLS)} FROM services"
+        rows = self.conn.execute(q + " WHERE profile_id=? ORDER BY id", (pid,)) if pid \
+            else self.conn.execute(q + " ORDER BY id")
+        return [Service(*r) for r in rows]
+
+    def service(self, sid: int) -> Service | None:
+        r = self.conn.execute(f"SELECT {','.join(SERVICE_COLS)} FROM services WHERE id=?", (sid,)).fetchone()
+        return Service(*r) if r else None
+
+    def save_service(self, s: Service) -> int:
+        cols = [c for c in SERVICE_COLS if c != "id"]
+        vals = [getattr(s, c) for c in cols]
+        with self.conn:
+            if s.id is None:
+                s.id = self.conn.execute(
+                    f"INSERT INTO services ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals).lastrowid
+            else:
+                self.conn.execute(f"UPDATE services SET {','.join(c + '=?' for c in cols)} WHERE id=?", vals + [s.id])
+        return s.id
+
+    def delete_service(self, sid: int):
+        with self.conn:
+            self.conn.execute("DELETE FROM services WHERE id=?", (sid,))

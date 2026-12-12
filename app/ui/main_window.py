@@ -1,7 +1,8 @@
 """Главное окно ProfileHub."""
 import subprocess
+import threading
 
-from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QH
                                QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..models import Profile
+from ..services.credits import FETCHERS, CreditsError
 from ..services.profiles import ProfileError, ProfileService
 from .dialogs import ProfileDialog, ask_delete
 from .profile_card import FadeIn, FlowLayout, ProfileCard, clear_layout
@@ -16,6 +18,24 @@ from .settings_page import AboutPage, SettingsPage
 from .theme import stylesheet
 
 ROLE = Qt.UserRole
+CREDITS_EVERY_MS = 30 * 60 * 1000
+
+
+class CreditsWorker(QObject):
+    """Проверяет кредиты в фоне, результат приходит сигналом в главный поток (там SQLite)."""
+    done = Signal(int, object, str)    # id сервиса, результат или None, текст ошибки
+
+    def check(self, sid: int, kind: str, key: str):
+        def run():
+            try:
+                self.done.emit(sid, FETCHERS[kind](key), "")
+            except CreditsError as e:
+                self.done.emit(sid, None, str(e))
+            except Exception as e:  # чтобы фоновый поток никогда не падал молча
+                self.done.emit(sid, None, f"ошибка: {e}")
+        threading.Thread(target=run, daemon=True).start()
+
+
 TITLES = {"all": "Все профили", "favorites": "Избранное", "recent": "Недавно открытые"}
 
 
@@ -166,7 +186,13 @@ class MainWindow(QMainWindow):
         last = tuple(last) if isinstance(last, list) else (last,)
         self.section = {"all": ("all",), "favorites": ("favorites",)}.get(self.s["start_section"], last)
         self.running = svc.running_ids()
+        self.credits = CreditsWorker(self)
+        self.credits.done.connect(self._credits_done)
+        self.credits_timer = QTimer(self)
+        self.credits_timer.timeout.connect(self.refresh_credits)
+        self.credits_timer.start(CREDITS_EVERY_MS)
         self.reload()
+        QTimer.singleShot(500, self.refresh_credits)
 
     # ---------- меню и горячие клавиши ----------
     def _menus(self):
@@ -191,6 +217,7 @@ class MainWindow(QMainWindow):
         act(v, "Избранное", "Ctrl+2", lambda: self._select(("favorites",)))
         act(v, "Недавно открытые", "Ctrl+3", lambda: self._select(("recent",)))
         act(v, "Обновить статусы", "Ctrl+R", self._tick)
+        act(v, "Обновить кредиты", "Ctrl+Shift+R", self.refresh_credits)
         clear = QAction(self)
         clear.setShortcut(QKeySequence(Qt.Key_Escape))
         clear.triggered.connect(self.search.clear)
@@ -301,8 +328,11 @@ class MainWindow(QMainWindow):
         clear_layout(self.flow)
         self.cards = {}
         mode = self.s["view_mode"]
+        by_profile = {}
+        for sv in self.svc.db.services():
+            by_profile.setdefault(sv.profile_id, []).append(sv)
         for p in ps:
-            card = ProfileCard(p, p.id in self.running, mode)
+            card = ProfileCard(p, p.id in self.running, mode, by_profile.get(p.id, []))
             card.launch.connect(self.launch)
             card.stop.connect(self.stop)
             card.menu_requested.connect(self._profile_menu)
@@ -401,18 +431,47 @@ class MainWindow(QMainWindow):
         if d.exec():
             v = d.values()
             try:
-                self.svc.create(v.pop("name"), **v)
+                p = self.svc.create(v.pop("name"), **v)
             except (ProfileError, OSError) as e:
                 self._error(e)
+            else:
+                self._save_services(p, d)
             self.reload()
 
     def edit_profile(self, p: Profile):
         p = self._fresh(p)
-        d = ProfileDialog(self, self.groups, p)
+        d = ProfileDialog(self, self.groups, p, services=self.svc.db.services(p.id))
         if d.exec():
             for k, val in d.values().items():
                 setattr(p, k, val)
+            self._save_services(p, d)
             self._save(p)
+
+    def _save_services(self, p: Profile, d: ProfileDialog):
+        try:
+            self.svc.save_services(p.id, d.services.values())
+        except Exception as e:   # Связка ключей может отказать (например, пользователь нажал «Запретить»)
+            self._error(f"Не удалось сохранить API-ключ в Связке ключей: {e}")
+        self.refresh_credits(p.id)
+
+    # ---------- кредиты сервисов ----------
+    def refresh_credits(self, profile_id: str | None = None):
+        if not isinstance(profile_id, str):   # из меню/таймера приходит bool или ничего
+            profile_id = None
+        for sv, key in self.svc.checkable():
+            if profile_id is None or sv.profile_id == profile_id:
+                self.credits.check(sv.id, sv.kind, key)
+
+    def _credits_done(self, sid: int, result, error: str):
+        self.svc.apply_credits(sid, result, error)
+        # несколько ответов подряд — одна перерисовка
+        if not getattr(self, "_render_pending", False):
+            self._render_pending = True
+            QTimer.singleShot(150, self._render_later)
+
+    def _render_later(self):
+        self._render_pending = False
+        self.render()
 
     def rename(self, p: Profile):
         p = self._fresh(p)
@@ -491,6 +550,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction("Убрать из избранного" if p.favorite else "В избранное", lambda: self.toggle_favorite(p))
         m.addAction("Изменить…", lambda: self.edit_profile(p))
+        if self.svc.db.services(p.id):
+            m.addAction("Обновить кредиты", lambda: self.refresh_credits(p.id))
         m.addAction("Переименовать…", lambda: self.rename(p))
         gm = m.addMenu("Переместить в группу")
         a = gm.addAction("Без группы", lambda: self.move_to_group(p, None))

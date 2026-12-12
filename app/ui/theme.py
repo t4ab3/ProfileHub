@@ -57,6 +57,9 @@ QToolButton::menu-indicator { image: none; }
 #Status { color: $muted; font-size: 12px; }
 #StatusOn { color: $green; font-size: 12px; }
 #Empty { color: $muted; font-size: 14px; }
+#ServiceName { font-size: 12px; font-weight: 600; }
+#CreditsOk { color: $green; font-size: 12px; }
+#CreditsLow { color: $danger; font-size: 12px; }
 QMenu { background: $card; border: 1px solid $border; border-radius: 8px; padding: 4px; }
 QMenu::item { padding: 6px 22px 6px 12px; border-radius: 5px; }
 QMenu::item:selected { background: $sel; }
