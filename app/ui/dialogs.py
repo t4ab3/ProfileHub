@@ -1,7 +1,7 @@
 """Окно создания/редактирования профиля и диалог удаления."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFormLayout, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
 from ..models import Group, Profile, Service
@@ -197,11 +197,33 @@ class ServicesEditor(QWidget):
         return out
 
 
+# Названия и описания приходят из базы (в том числе из чужой резервной копии). В подписях Qt
+# по умолчанию сам решает, HTML это или нет, — тогда «<a href=…>» стал бы ссылкой. Поэтому только текст.
+def message(parent, icon, title: str, text: str, buttons=QMessageBox.Yes | QMessageBox.No,
+            default=QMessageBox.NoButton):
+    box = QMessageBox(icon, title, text, buttons, parent)
+    box.setTextFormat(Qt.PlainText)
+    box.setDefaultButton(default)
+    return box.exec()
+
+
+def get_text(parent, title: str, label: str, text: str = "") -> tuple[str, bool]:
+    d = QInputDialog(parent)
+    d.setWindowTitle(title)
+    d.setLabelText(label)
+    d.setTextValue(text)
+    for w in d.findChildren(QLabel):
+        w.setTextFormat(Qt.PlainText)
+    ok = d.exec() == QDialog.Accepted
+    return d.textValue(), ok
+
+
 def ask_delete(parent, p: Profile, confirm_data: bool) -> str | None:
     """'keep' — убрать из списка, 'data' — удалить вместе с данными, None — отмена."""
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Warning)
     box.setWindowTitle("Удаление профиля")
+    box.setTextFormat(Qt.PlainText)
     box.setText(f"Удалить профиль «{p.name}»?")
     box.setInformativeText("Можно убрать профиль только из ProfileHub — данные Chrome "
                            "(вход в аккаунты, cookies, история) останутся на диске.\n\n"
@@ -214,8 +236,8 @@ def ask_delete(parent, p: Profile, confirm_data: bool) -> str | None:
     if box.clickedButton() is keep:
         return "keep"
     if box.clickedButton() is data:
-        if confirm_data and QMessageBox.warning(
-                parent, "Удалить безвозвратно?",
+        if confirm_data and message(
+                parent, QMessageBox.Warning, "Удалить безвозвратно?",
                 f"Все данные профиля «{p.name}» будут удалены с диска. Это нельзя отменить.",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return None

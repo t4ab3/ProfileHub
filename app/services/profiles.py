@@ -7,9 +7,9 @@ from pathlib import Path
 
 from ..config import Settings
 from ..database import Database
-from ..models import Profile, Service
+from ..models import DIR_NAME, Profile, Service
 from . import credits
-from .chrome import ChromeController, find_chrome
+from .chrome import ChromeController, find_chrome, normalize_url
 
 
 class ProfileError(Exception):
@@ -32,6 +32,10 @@ class ProfileService:
         return Path(self.settings["profiles_dir"])
 
     def profile_path(self, p: Profile) -> Path:
+        # Имя папки приходит из базы, а базу можно подменить восстановлением чужой копии:
+        # без проверки «../..» или абсолютный путь увели бы rmtree/copytree за пределы папки данных.
+        if not DIR_NAME.fullmatch(p.dir_name or ""):
+            raise ProfileError(f"У профиля «{p.name}» неверное имя папки, действие отменено.")
         return self.data_dir / p.dir_name
 
     def running_ids(self) -> set[str]:
@@ -66,11 +70,12 @@ class ProfileService:
     def delete(self, p: Profile, with_data: bool):
         if self.is_running(p):
             raise ProfileError("Профиль открыт в Chrome. Сначала закройте его.")
+        path = self.profile_path(p) if with_data else None   # проверка имени папки — до удаления
         for sv in self.db.services(p.id):   # строки удалятся каскадом, ключи — вручную
             credits.delete_key(sv)
         self.db.delete_profile(p.id)
-        if with_data:
-            shutil.rmtree(self.profile_path(p), ignore_errors=True)
+        if path:
+            shutil.rmtree(path, ignore_errors=True)
             self._forget_in_chrome(p.dir_name)
 
     def _forget_in_chrome(self, dir_name: str):
@@ -90,10 +95,10 @@ class ProfileService:
         if self.is_running(p):
             raise ProfileError("Закройте профиль в Chrome перед копированием — "
                                "иначе копия данных может получиться повреждённой.")
+        src = self.profile_path(p)
         fields = dict(description=p.description, color=p.color, icon=p.icon, email=p.email,
                       site=p.site, group_id=p.group_id)
         copy = self.create(new_name, **fields)
-        src = self.profile_path(p)
         if src.exists():
             dst = self.profile_path(copy)
             dst.rmdir()
@@ -154,7 +159,11 @@ class ProfileService:
     def launch(self, p: Profile, url: str = ""):
         if not self.chrome:
             raise ProfileError("Google Chrome не найден. Укажите путь к нему в настройках.")
-        self.chrome.launch(p.dir_name, p.name, url or p.site)
+        self.profile_path(p)   # проверка имени папки
+        raw = url or p.site
+        if raw.strip() and not normalize_url(raw):
+            raise ProfileError("Открыть можно только адрес сайта (http или https).")
+        self.chrome.launch(p.dir_name, p.name, raw)
         p.last_launched = time.time()
         self.db.update_profile(p)
 

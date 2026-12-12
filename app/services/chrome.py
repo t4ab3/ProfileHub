@@ -14,6 +14,7 @@ Chrome запускается как обычный браузер: БЕЗ уп�
 import os
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
@@ -94,7 +95,7 @@ class ChromeController:
             f"--window-name={window_name}",
         ]
         if url := normalize_url(url):
-            args.append(url)
+            args += ["--", url]   # после «--» Chrome не читает флаги: адрес не станет ключом запуска
         # start_new_session: Chrome не закроется вместе с ProfileHub
         return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 start_new_session=True)
@@ -130,7 +131,11 @@ class ChromeController:
 
 
 def normalize_url(url: str) -> str:
+    """Первый сайт из списка как http(s)-адрес; всё остальное (флаги, file:, javascript:) — пусто."""
     url = (url or "").split(",")[0].strip()   # из списка сайтов открываем первый
-    if url and "://" not in url:
+    if not url:
+        return ""
+    if "://" not in url:
         url = "https://" + url
-    return url
+    parts = urlsplit(url)
+    return url if parts.scheme.lower() in ("http", "https") and parts.netloc else ""

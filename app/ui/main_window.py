@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QStyledItemDelegate, 
 from ..models import Profile
 from ..services.credits import FETCHERS, CreditsError
 from ..services.profiles import ProfileError, ProfileService
-from .dialogs import ProfileDialog, ask_delete
+from .dialogs import ProfileDialog, ask_delete, get_text, message
 from .icons import icon
 from .profile_card import FadeIn, FlowLayout, ProfileCard, clear_layout
 from .settings_page import AboutPage, SettingsPage
@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
 
         # --- верхняя панель ---
         self.title = QLabel()
+        self.title.setTextFormat(Qt.PlainText)   # там бывает название группы из базы
         self.title.setObjectName("Title")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Поиск")
@@ -419,7 +420,7 @@ class MainWindow(QMainWindow):
         return self.svc.db.profile(p.id)
 
     def _error(self, e):
-        QMessageBox.warning(self, "ProfileHub", str(e))
+        message(self, QMessageBox.Warning, "ProfileHub", str(e), QMessageBox.Ok)   # в тексте бывает название профиля
 
     def launch(self, p: Profile, url: str = ""):
         try:
@@ -434,8 +435,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1500, self._tick)
 
     def launch_with_url(self, p: Profile):
-        url, ok = QInputDialog.getText(self, "Запуск с сайтом", f"Какой сайт открыть в «{p.name}»?",
-                                       text=p.site.split(",")[0].strip())
+        url, ok = get_text(self, "Запуск с сайтом", f"Какой сайт открыть в «{p.name}»?",
+                           p.site.split(",")[0].strip())
         if ok and url.strip():
             self.launch(p, url.strip())
 
@@ -541,11 +542,11 @@ class MainWindow(QMainWindow):
         self._save(p)
 
     def duplicate(self, p: Profile):
-        name, ok = QInputDialog.getText(
+        name, ok = get_text(
             self, "Дублировать профиль",
             f"Будет создана полная копия «{p.name}»: вход в аккаунты, cookies, история, расширения.\n"
             "Учтите: Google иногда разлогинивает одну из копий одной сессии.\n\nНазвание копии:",
-            text=f"{p.name} (копия)")
+            f"{p.name} (копия)")
         if not (ok and name.strip()):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -642,9 +643,8 @@ class MainWindow(QMainWindow):
             self.reload()
 
     def _delete_group(self, g):
-        if QMessageBox.question(self, "Удалить группу?",
-                                f"Удалить группу «{g.name}»?\nПрофили останутся, просто без группы.") \
-                == QMessageBox.Yes:
+        if message(self, QMessageBox.Question, "Удалить группу?",
+                   f"Удалить группу «{g.name}»?\nПрофили останутся, просто без группы.") == QMessageBox.Yes:
             self.svc.db.delete_group(g.id)
             self.reload()
 

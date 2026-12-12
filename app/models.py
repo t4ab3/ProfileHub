@@ -1,5 +1,12 @@
+import re
 from dataclasses import dataclass
 from typing import Optional
+
+# Границы значений из базы и из ответа сервиса (база может прийти из чужой резервной копии)
+DIR_NAME = re.compile(r"PH-[0-9a-f]{12}")   # так папки профилей создаёт ProfileService.create
+COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+MAX_INT = 2**31 - 1                         # больше не примет QProgressBar
+MAX_TIME = 32503680000.0                    # 3000 год: дальше time.localtime падает на части систем
 
 
 @dataclass

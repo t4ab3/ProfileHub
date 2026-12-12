@@ -34,6 +34,7 @@ def test_window_flows(tmp_path, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()) or 0)
     monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Копия", True))
+    monkeypatch.setattr(main_window, "get_text", lambda *a, **k: ("Копия", True))
     s = Settings(tmp_path / "s.json")
     s["profiles_dir"] = str(tmp_path / "ChromeData")
     db = Database(tmp_path / "t.db")

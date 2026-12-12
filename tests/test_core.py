@@ -154,7 +154,7 @@ def test_fetch_elevenlabs(monkeypatch):
             if code:
                 raise urllib.error.HTTPError(req.full_url, code, "", {}, io.BytesIO(json.dumps(body).encode()))
             return io.BytesIO(json.dumps(resp).encode())
-        monkeypatch.setattr(credits.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(credits._opener, "open", urlopen)
 
     fake({"character_count": 2000, "character_limit": 10000, "next_character_count_reset_unix": 1800000000})
     assert credits.fetch_elevenlabs("k") == {"used": 2000, "quota": 10000, "reset_at": 1800000000.0}
@@ -164,3 +164,97 @@ def test_fetch_elevenlabs(monkeypatch):
     fake(code=401, body={"detail": {"status": "invalid_api_key"}})
     with pytest.raises(credits.CreditsError, match="не подходит"):
         credits.fetch_elevenlabs("k")
+
+
+def test_fetch_elevenlabs_rejects_bad_numbers_and_redirects(monkeypatch):
+    import io
+    import urllib.request
+    from app.services import credits
+
+    def answer(body: bytes):
+        monkeypatch.setattr(credits._opener, "open", lambda req, timeout: io.BytesIO(body))
+
+    for body in (b'{"character_count": 1, "character_limit": 3000000000}',          # > int для QProgressBar
+                 b'{"character_count": 1, "character_limit": 9, "next_character_count_reset_unix": Infinity}',
+                 b'{"character_count": 1e999, "character_limit": 9}',
+                 b'{"character_count": -1, "character_limit": 9}',
+                 b'[1]',
+                 b'{"x": "' + b"a" * 70000 + b'"}'):                               # больше MAX_BODY
+        answer(body)
+        with pytest.raises(credits.CreditsError):
+            credits.fetch_elevenlabs("k")
+    req = urllib.request.Request("https://api.elevenlabs.io/x", headers={"xi-api-key": "k"})
+    assert credits._NoRedirect().redirect_request(req, None, 302, "", {}, "http://evil.test/") is None
+
+
+def _crafted_backup(tmp_path, svc, **row):
+    """Копия настоящей базы, в которой у одного профиля подменены поля."""
+    p = svc.create("Жертва")
+    src = create_backup(svc.db.conn, tmp_path / "src")
+    c = sqlite3.connect(src)
+    for col, val in row.items():
+        c.execute(f"UPDATE profiles SET {col}=? WHERE id=?", (val, p.id))
+    c.commit()
+    c.close()
+    return src
+
+
+@pytest.mark.parametrize("row", [{"dir_name": "../../../../Documents"}, {"dir_name": ""},
+                                 {"dir_name": "/Users"}, {"color": "#12"}, {"color": "red"},
+                                 {"created_at": float("inf")}, {"description": b"x"}])
+def test_restore_rejects_crafted_rows(svc, tmp_path, row):
+    src = _crafted_backup(tmp_path, svc, **row)
+    before = [p.dir_name for p in svc.db.profiles()]
+    with pytest.raises(ValueError):
+        restore_backup(svc.db.conn, src, tmp_path / "b")
+    assert [p.dir_name for p in svc.db.profiles()] == before   # текущая база не тронута
+
+
+def test_restore_rejects_crafted_services_and_columns(svc, tmp_path):
+    src = _crafted_backup(tmp_path, svc)
+    c = sqlite3.connect(src)
+    pid = c.execute("SELECT id FROM profiles").fetchone()[0]
+    c.execute("INSERT INTO services (profile_id, kind, name, quota) VALUES (?, 'elevenlabs', 'x', ?)",
+              (pid, 3_000_000_000))
+    c.commit()
+    c.close()
+    with pytest.raises(ValueError):
+        restore_backup(svc.db.conn, src, tmp_path / "b")
+    narrow = tmp_path / "narrow.db"
+    c = sqlite3.connect(narrow)
+    c.executescript("CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT);"
+                    "CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT);")
+    c.close()
+    with pytest.raises(ValueError):
+        restore_backup(svc.db.conn, narrow, tmp_path / "b")
+
+
+def test_restore_path_with_query_chars(svc, tmp_path):
+    svc.create("Первый")
+    b = create_backup(svc.db.conn, tmp_path / "b")
+    odd = tmp_path / "копия?mode=rwc#x.db"
+    odd.write_bytes(b.read_bytes())
+    restore_backup(svc.db.conn, odd, tmp_path / "b")
+    assert [p.name for p in svc.db.profiles()] == ["Первый"]
+
+
+def test_bad_dir_name_never_reaches_filesystem(svc, tmp_path):
+    from app.services.profiles import ProfileError
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "file").write_text("x")
+    p = svc.create("Подмена")
+    p.dir_name = str(victim)
+    svc.db.conn.execute("UPDATE profiles SET dir_name=? WHERE id=?", (p.dir_name, p.id))
+    for action in (lambda: svc.delete(p, with_data=True), lambda: svc.duplicate(p, "копия"),
+                   lambda: svc.launch(p)):
+        with pytest.raises(ProfileError):
+            action()
+    assert (victim / "file").exists()
+
+
+def test_site_cannot_become_chrome_switch():
+    from app.services.chrome import normalize_url
+    assert normalize_url("elevenlabs.io, x.com") == "https://elevenlabs.io"
+    for bad in ("--proxy-server=http://a:8080", "--renderer-cmd-prefix=/bin/sh;x://", "file:///etc/passwd", "http://"):
+        assert normalize_url(bad) == ""

@@ -5,6 +5,8 @@ import json
 import urllib.error
 import urllib.request
 
+from ..models import MAX_INT, MAX_TIME
+
 KEYCHAIN = "ProfileHub"
 
 # Сервисы с автоматической проверкой кредитов. Остальные — просто запись «чем пользуюсь».
@@ -47,17 +49,33 @@ def delete_key(sv):
         pass  # ключа и не было
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None   # ключ в заголовке не должен уйти по перенаправлению на другой адрес
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+MAX_BODY = 64 * 1024   # ответ о подписке — пара килобайт
+
+
+def _read_json(r):
+    body = r.read(MAX_BODY + 1)
+    if len(body) > MAX_BODY:
+        raise ValueError("слишком большой ответ")
+    return json.loads(body)
+
+
 def fetch_elevenlabs(key: str, timeout: float = 15) -> dict:
     """{'used', 'quota', 'reset_at'} или CreditsError."""
     req = urllib.request.Request("https://api.elevenlabs.io/v1/user/subscription",
                                  headers={"xi-api-key": key, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = json.load(r)
+        with _opener.open(req, timeout=timeout) as r:
+            data = _read_json(r)
     except urllib.error.HTTPError as e:
         try:
-            detail = json.load(e).get("detail", {})
-        except ValueError:
+            detail = _read_json(e).get("detail", {})
+        except (ValueError, AttributeError):
             detail = {}
         status = detail.get("status", "") if isinstance(detail, dict) else ""
         if e.code == 401 and "permission" in status:
@@ -72,10 +90,15 @@ def fetch_elevenlabs(key: str, timeout: float = 15) -> dict:
     except ValueError:
         raise CreditsError("непонятный ответ сервиса") from None
     try:
-        return {"used": int(data["character_count"]), "quota": int(data["character_limit"]),
-                "reset_at": float(data["next_character_count_reset_unix"]) if data.get("next_character_count_reset_unix") else None}
-    except (KeyError, TypeError, ValueError):
+        out = {"used": int(data["character_count"]), "quota": int(data["character_limit"]),
+               "reset_at": float(data["next_character_count_reset_unix"]) if data.get("next_character_count_reset_unix") else None}
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
         raise CreditsError("непонятный ответ сервиса") from None
+    # числа вне границ уронили бы карточку при каждом запуске (QProgressBar, time.localtime)
+    if not (0 <= out["used"] <= MAX_INT and 0 <= out["quota"] <= MAX_INT
+            and (out["reset_at"] is None or 0 < out["reset_at"] < MAX_TIME)):
+        raise CreditsError("непонятный ответ сервиса")
+    return out
 
 
 FETCHERS = {"elevenlabs": fetch_elevenlabs}

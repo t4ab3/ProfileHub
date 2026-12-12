@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QProgressBar, QPushButton,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
-from ..models import Profile, Service
+from ..models import COLOR, Profile, Service
 from .icons import icon, pixmap, profile_icon_name
 from .theme import color
 
@@ -64,10 +64,11 @@ class Tag(QLabel):
         super().__init__()
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignCenter)
-        r, g, b = (int(p.color[i:i + 2], 16) for i in (1, 3, 5))   # Qt читает #RRGGBBAA как #AARRGGBB
+        c = p.color if COLOR.fullmatch(p.color or "") else Profile.color   # цвет попадает в SVG и стиль
+        r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))   # Qt читает #RRGGBBAA как #AARRGGBB
         self.setStyleSheet(f"background: rgba({r},{g},{b},0.16); border-radius: {size // 4}px;")
         side = size // 2
-        self.setPixmap(pixmap(profile_icon_name(p.icon), p.color, side, 1.75))
+        self.setPixmap(pixmap(profile_icon_name(p.icon), c, side, 1.75))
 
 
 class ElidedLabel(QLabel):
@@ -267,6 +268,8 @@ class ProfileCard(QFrame):
             lay.addLayout(status, 2)
             lay.addWidget(self.button)
             lay.addWidget(more)
+        for w in self.findChildren(QLabel):   # текст из базы показываем как есть, без разбора HTML
+            w.setTextFormat(Qt.PlainText)
         self.set_running(running)
 
     def set_running(self, running: bool):
