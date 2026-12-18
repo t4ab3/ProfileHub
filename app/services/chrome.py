@@ -10,9 +10,13 @@ Chrome запускается как обычный браузер: БЕЗ уп�
 - Запущен ли профиль: Chrome держит открытыми файлы профиля (History), пока профиль загружен;
   смотрим через lsof главного процесса (pid берём из SingletonLock).
 - Закрыть: штатное «Завершить», как в Dock — закрывает весь наш Chrome, всё сохраняется.
+- Закрыли окно последнего профиля: Chrome на macOS остаётся работать и показывает окно
+  выбора профилей. Такой «пустой» Chrome ProfileHub закрывает сам (quit_if_idle).
 """
+import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -44,6 +48,9 @@ class ChromeController:
     def __init__(self, chrome_path: str, data_dir: Path):
         self.chrome_path = chrome_path
         self.data_dir = Path(data_dir)
+        self._launched_at = 0.0   # time.monotonic() последнего запуска из ProfileHub
+        self._seen_open = False   # видели открытый профиль в этом Chrome
+        self._idle_polls = 0
 
     # --- состояние ---
     def pid(self) -> int | None:
@@ -86,6 +93,9 @@ class ChromeController:
     # --- запуск ---
     def launch(self, dir_name: str, window_name: str, url: str = "") -> subprocess.Popen:
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self._launched_at = time.monotonic()
+        if not self.is_running():   # пока Chrome работает, он перезапишет файл при выходе
+            self._hide_profile_picker()
         args = [
             self.chrome_path,
             f"--user-data-dir={self.data_dir}",
@@ -100,7 +110,37 @@ class ChromeController:
         return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 start_new_session=True)
 
+    def _hide_profile_picker(self):
+        """Профили выбирают в ProfileHub, окно выбора профилей Chrome не нужно."""
+        ls = self.data_dir / "Local State"
+        try:
+            state = json.loads(ls.read_text("utf-8")) if ls.exists() else {}
+            browser = state.setdefault("browser", {})
+            if browser.get("show_profile_picker_on_startup") is not False:
+                browser["show_profile_picker_on_startup"] = False
+                ls.write_text(json.dumps(state), "utf-8")
+        except (OSError, ValueError, AttributeError):
+            pass   # не вышло — покажется окно выбора, это не страшно
+
     # --- закрытие ---
+    def quit_if_idle(self, dirs: set[str]) -> bool:
+        """Вызывается при каждом опросе с текущими открытыми профилями. Если профили были
+        открыты, а теперь Chrome работает без них два опроса подряд — закрываем его штатно."""
+        if dirs or time.monotonic() - self._launched_at < 15:   # только что запустили: профиль ещё грузится
+            self._seen_open = self._seen_open or bool(dirs)
+            self._idle_polls = 0
+            return False
+        if not self._seen_open:
+            return False
+        if not self.is_running():
+            self._seen_open = False
+            return False
+        self._idle_polls += 1
+        if self._idle_polls < 2:
+            return False
+        self._seen_open, self._idle_polls = False, 0
+        return self.quit()
+
     def close_profiles(self, dir_names: set[str]) -> bool:
         """Закрывает профили, если кроме них в Chrome ничего не открыто (тогда это просто
         штатное закрытие Chrome). Иначе False: закрыть часть профилей без автоматизации

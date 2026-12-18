@@ -42,6 +42,7 @@ class ProfileService:
         if not self.chrome:
             return set()
         dirs = self.chrome.running_dirs()
+        self.chrome.quit_if_idle(dirs)
         return {p.id for p in self.db.profiles() if p.dir_name in dirs}
 
     def is_running(self, p: Profile) -> bool:

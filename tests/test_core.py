@@ -1,5 +1,7 @@
 """Быстрые тесты без Chrome: база, профили, группы, резервные копии."""
+import json
 import sqlite3
+import time
 
 import pytest
 
@@ -258,3 +260,27 @@ def test_site_cannot_become_chrome_switch():
     assert normalize_url("elevenlabs.io, x.com") == "https://elevenlabs.io"
     for bad in ("--proxy-server=http://a:8080", "--renderer-cmd-prefix=/bin/sh;x://", "file:///etc/passwd", "http://"):
         assert normalize_url(bad) == ""
+
+
+def test_idle_chrome_is_quit_after_last_window(tmp_path, monkeypatch):
+    from app.services.chrome import ChromeController
+    c = ChromeController("/x", tmp_path)
+    quits = []
+    monkeypatch.setattr(c, "is_running", lambda: True)
+    monkeypatch.setattr(c, "quit", lambda: quits.append(1) or True)
+    assert not c.quit_if_idle(set())                 # Chrome был пуст с самого начала — не трогаем
+    c._launched_at = time.monotonic()
+    assert not c.quit_if_idle(set()) and not c.quit_if_idle({"PH-aaaaaaaaaaaa"})
+    assert not c.quit_if_idle(set())                 # профиль только что запущен: ждём загрузки
+    c._launched_at -= 60
+    assert not c.quit_if_idle(set())                 # первый пустой опрос — ещё рано
+    assert c.quit_if_idle(set()) and quits == [1]    # второй подряд — закрываем
+    assert not c.quit_if_idle(set())                 # и больше не дёргаем
+
+
+def test_profile_picker_hidden_before_launch(tmp_path):
+    from app.services.chrome import ChromeController
+    (tmp_path / "Local State").write_text('{"profile": {"info_cache": {}}}')
+    ChromeController("/x", tmp_path)._hide_profile_picker()
+    state = json.loads((tmp_path / "Local State").read_text())
+    assert state["browser"]["show_profile_picker_on_startup"] is False and "profile" in state
