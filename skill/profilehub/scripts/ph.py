@@ -9,16 +9,20 @@
   ph.py pick KIND [--need N] [--refresh]    какой сервис взять под задачу
   ph.py run (ID | --pick KIND [--need N]) [--env NAME] -- команда ...
                                             запустить команду с ключом в окружении
+  ph.py profiles [--json]                   профили Chrome и есть ли в них расширение Claude
+  ph.py open ПРОФИЛЬ [URL]                  открыть профиль в Chrome (как кнопка «Запустить»)
 """
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 
 APP_DIR = Path(os.environ.get("PROFILEHUB_HOME", Path.home() / "Library/Application Support/ProfileHub"))
@@ -181,6 +185,61 @@ def pick(conn, kind: str, need: int, refresh: bool) -> dict:
     return ok[0]
 
 
+# --- профили Chrome ---
+CLAUDE_EXT = "fcoeoabgfenejglbffodgkkbkcdhcgfn"   # Claude in Chrome
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+
+def settings() -> dict:
+    try:
+        return json.loads((APP_DIR / "settings.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def profiles(conn) -> list[dict]:
+    root = Path(settings().get("profiles_dir") or APP_DIR / "ChromeData")
+    rows = [dict(r) for r in conn.execute("SELECT id, name, dir_name, description, email, site FROM profiles ORDER BY name")]
+    for r in rows:
+        r["claude"] = (root / r["dir_name"] / "Extensions" / CLAUDE_EXT).is_dir()
+    return rows
+
+
+def find_profile(rows: list[dict], query: str) -> dict:
+    """Точное имя или почта, иначе единственное совпадение по части: чужой аккаунт открыть нельзя."""
+    q = query.casefold()
+    hits = [r for r in rows if q in (r["name"].casefold(), r["email"].casefold())] \
+        or [r for r in rows if q in r["name"].casefold() or q in r["email"].casefold()]
+    if len(hits) != 1:
+        die((f"под «{query}» подходит несколько профилей: " if hits else f"профиля «{query}» нет. Есть: ")
+            + ", ".join(r["name"] for r in hits or rows))
+    return hits[0]
+
+
+def open_profile(conn, p: dict, url: str):
+    if not re.fullmatch(r"PH-[0-9a-f]{12}", p["dir_name"]):
+        die("у профиля неверное имя папки")
+    if url:
+        url = url if "://" in url else "https://" + url
+        if urlsplit(url).scheme.lower() not in ("http", "https") or not urlsplit(url).netloc:
+            die("открыть можно только адрес сайта (http или https)")
+    s = settings()
+    chrome = s.get("chrome_path") or CHROME
+    if chrome.endswith(".app"):
+        chrome += "/Contents/MacOS/Google Chrome"
+    if not os.access(chrome, os.X_OK):
+        die(f"Google Chrome не найден: {chrome}")
+    # те же аргументы, что в ProfileHub: без управляющего порта, иначе Google блокирует вход
+    subprocess.Popen([chrome, f"--user-data-dir={s.get('profiles_dir') or APP_DIR / 'ChromeData'}",
+                      f"--profile-directory={p['dir_name']}", "--no-first-run", "--no-default-browser-check",
+                      f"--window-name={p['name']}", *(["--", url] if url else [])],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    with conn:
+        conn.execute("UPDATE profiles SET last_launched=? WHERE id=?", (time.time(), p["id"]))
+    print(f"открываю «{p['name']}» · {p['email'] or 'без почты'} · расширение Claude: "
+          + ("есть" if p["claude"] else "НЕТ, управлять страницами не получится"))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="ph.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -190,12 +249,24 @@ def main():
     p.add_argument("--refresh", action="store_true"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("run"); p.add_argument("id", nargs="?", type=int); p.add_argument("--pick")
     p.add_argument("--need", type=int, default=1); p.add_argument("--env")
+    p = sub.add_parser("profiles"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("open"); p.add_argument("profile"); p.add_argument("url", nargs="?", default="")
     argv = sys.argv[1:]
     cmd = argv[argv.index("--") + 1:] if "--" in argv else []   # всё после «--» — команда, её не разбираем
     a = ap.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     conn = db()
 
-    if a.cmd == "list":
+    if a.cmd == "profiles":
+        rows = profiles(conn)
+        if a.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            for r in rows:
+                print(f"{r['name']} · {r['email'] or 'без почты'} · {r['site'] or 'без сайта'} · расширение Claude: "
+                      + ("есть" if r["claude"] else "нет"))
+    elif a.cmd == "open":
+        open_profile(conn, find_profile(profiles(conn), a.profile), a.url)
+    elif a.cmd == "list":
         show(services(conn, a.kind), a.json)
     elif a.cmd == "refresh":
         rows = [r for r in services(conn) if not a.ids or r["id"] in a.ids]
